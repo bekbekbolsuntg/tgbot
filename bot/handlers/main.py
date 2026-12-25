@@ -119,7 +119,7 @@ async def command_start_handler(message: Message, state: FSMContext, user: User 
         f"<tg-emoji emoji-id='5199885118214255386'>👋</tg-emoji> Здравствуйте, {html.bold(html.quote(user.full_name))}!\n\n"
         "<tg-emoji emoji-id='5787537876686213037'>⚡</tg-emoji> Пополнение/Вывод: 0%\n"
         "<tg-emoji emoji-id='5323772371830588991'>🫡</tg-emoji> Работаем 24/7\n"
-        "<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji> Все ваши транзакции защищены финансовой службой MELBET!\n\n"
+        "<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji> Все ваши транзакции защищены\n\n"
         f"<tg-emoji emoji-id='5312365458383474419'>❓</tg-emoji> Служба поддержки: @{html.quote(constants.bot_admin)}",
         reply_markup=buttons.main_kb(user.id),
     )

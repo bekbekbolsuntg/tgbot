@@ -1,4 +1,3 @@
-aiogram>=3.0
-aiohttp
+aiogram>=3.25,<4
 pytz
 python-dotenv

@@ -1,6 +1,6 @@
 from aiogram.types import KeyboardButton, ReplyKeyboardMarkup, InlineKeyboardButton, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
-from constants import channel_link, owner, owner2, owner3
+from constants import channel_link, owner, owners
 
 
 
@@ -10,8 +10,8 @@ def main_kb(user_id):
         [(KeyboardButton(text="👤 Личный кабинет", style="primary"))]
         
     ]
-    if user_id == owner or user_id == owner2 or user_id == owner3:
-     kb_list.append([KeyboardButton(text="⚙️ Настройки")])
+    if user_id in owners:
+        kb_list.append([KeyboardButton(text="⚙️ Настройки")])
     keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True, input_field_placeholder="Что вы хотите сделать:")
     return keyboard
 
@@ -22,6 +22,16 @@ def main_cancel_kb():
 def main_id_kb(xid):
     kb_list = [
         [KeyboardButton(text=str(xid))],
+        [KeyboardButton(text="Отменить")]
+    ]
+    
+    keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True)
+    return keyboard
+
+def main_sums_kb():
+    kb_list = [
+        [KeyboardButton(text=str(500)), KeyboardButton(text=str(1000)), KeyboardButton(text=str(2000))],
+        [KeyboardButton(text=str(5000)), KeyboardButton(text=str(10000)), KeyboardButton(text=str(50000))],
         [KeyboardButton(text="Отменить")]
     ]
     
@@ -68,6 +78,7 @@ def main_admin_kb():
         [KeyboardButton(text="Редактировать реквизиты")],
         [KeyboardButton(text="Добавить реквизит")],
         [KeyboardButton(text="История")],
+        [KeyboardButton(text="📢 Рассылка"), KeyboardButton(text="📊 Статистика")],
         # [KeyboardButton(text="Разрешения")],
         [KeyboardButton(text="Откл/Вкл бота")],
         [KeyboardButton(text="Отменить")]
@@ -187,3 +198,16 @@ def unblock_kb():
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
+
+
+def broadcast_kb():
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Запустить бота", callback_data="start_bot", style="success")]
+    ])
+
+
+def broadcast_confirm_kb():
+    return ReplyKeyboardMarkup(
+        keyboard=[[KeyboardButton(text="✅ Отправить")], [KeyboardButton(text="Отменить")]],
+        resize_keyboard=True,
+    )

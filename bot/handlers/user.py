@@ -1,240 +1,292 @@
-import os 
 import asyncio
+import logging
+import os
 import random
-from bot.handlers.main import BotState
-from aiogram import html
-from aiogram.types import CallbackQuery, Message, FSInputFile
-from aiogram.fsm.context import FSMContext
-from bot.database import database
-from bot.keyboards import buttons
-import constants
 
-IMG_DIR = "bot/images"
-os.makedirs(IMG_DIR, exist_ok=True)
+from aiogram import html
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.fsm.context import FSMContext
+from aiogram.types import CallbackQuery, FSInputFile, Message
+
+import constants
+from bot.database import database
+from bot.handlers.main import BotState
+from bot.keyboards import buttons
+
+# Один активный таймер на чат
+_timers: dict[int, asyncio.Task] = {}
+
+WAIT_TEXT = "<tg-emoji emoji-id='5312212278374861302'>🐬</tg-emoji> Ждём оплату... Осталось {}:{:02d}"
+
 
 async def replenish_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
- data = database.get_props()
- for col in data:
-    name = col[1]
-    if callback.data == name:
-        await state.set_state(BotState.replenish_id)
-        await callback.message.edit_reply_markup(None)
-        
-        if(callback.data == name):
-            await state.update_data(replenish=name)   
-        
-        xid = database.get_user_data(callback.message.chat.id)
-        if xid:
-         await callback.message.answer("<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) MELBET!", reply_markup=buttons.main_id_kb(xid))
-        else:
-         await callback.message.answer("<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) MELBET!", reply_markup=buttons.main_cancel_kb())
+    await callback.answer()
+    props = next((p for p in database.get_props() if p[1] == callback.data), None)
+    if not props:
+        return
+    await state.set_state(BotState.replenish_id)
+    await state.update_data(replenish=props[1], props_id=props[0])
+    await callback.message.edit_reply_markup(reply_markup=None)
+
+    xid = database.get_user_data(callback.message.chat.id)
+    await callback.message.answer(
+        "<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) MELBET!",
+        reply_markup=buttons.main_id_kb(xid) if xid else buttons.main_cancel_kb(),
+    )
+
+
+def is_valid_xid(text: str) -> bool:
+    return text.isdecimal() and 6 < len(text) <= 18
+
 
 async def replenish_id_handler(message: Message, state: FSMContext) -> None:
-        if message.text.isdigit():
-            id_length = len(message.text)
-            if id_length > 6:
-                await state.update_data(user_xbet_id=message.text)
-                await state.set_state(BotState.replenish_sum)
-                await message.answer("<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Введите сумму пополнения СОМ\n<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: 50\n<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Максимальная: 100 000", reply_markup=buttons.main_cancel_kb())
-            else:
-                await message.answer("Слишком короткий ID")
-        else:
-            await message.answer("Укажите правильный ID (только цифры).")
-
-async def replenish_sum_handler (message: Message, state: FSMContext) -> None: 
-    try: 
-     if message.text.isdigit():
-        user_sum = int(message.text)
-        if user_sum > 49 and user_sum < 100001:
-            
-            await state.set_state(BotState.replenish_check)       
-            await state.update_data(amount=message.text)
-            await message.answer("<tg-emoji emoji-id='5406745015365943482'>⬇️</tg-emoji>")
-            
-            d = await state.get_data() 
-            method = d.get("replenish")  
-            data = database.get_props()
-            for col in data:
-                 name = col[1]
-                 props = col[2]
-                 if name == method:
-                  await message.answer(f"Сумма к оплате: {html.code(message.text)}" + "\n\nРекзвизиты: " + html.code(props) + "\nНажмите чтобы скопировать ☝\n\n<tg-emoji emoji-id='6037193420680729470'>📱</tg-emoji> Отправьте УКАЗАННУЮ СУММУ\nна счёт и ОТПРАВЬТЕ ЧЕК")
-            #  random_props = random.choice(all_props) if all_props else None
-            asyncio.create_task(timer(message, state))
-        else:
-            await message.answer("\nМинимальная: 50\nМаксимальная: 100 000")   
-     else:
-        await message.answer("Введите сумму пополнения!")  
-    except TypeError:
-        await message.answer("Не отправляйте файлы и т.п") 
-
-async def timer(message: Message, state: FSMContext, duration: int = 600):
-    timer_message = await message.answer("⏳ Ждём оплату... Осталось 10:00")
-    last_text = "<tg-emoji emoji-id='5312212278374861302'>🐬</tg-emoji> Ждём оплату... Осталось 10:00"
-
-    for remaining in range(duration, 0, -1):
-        minutes = remaining // 60
-        seconds = remaining % 60
-        new_text = f"<tg-emoji emoji-id='5312212278374861302'>🐬</tg-emoji> Ждём оплату... Осталось {minutes}:{seconds:02d}"
-
-        if remaining % 5 == 0 or remaining <= 10:
-            if new_text != last_text:
-                try:
-                    await timer_message.edit_text(new_text)
-                    last_text = new_text
-                except Exception as e:
-                    if "message is not modified" not in str(e):
-                        print(f"Ошибка {e}")
-                    break
-
-        await asyncio.sleep(1)
-
-        current_state = await state.get_state()
-        if current_state is None or current_state != BotState.replenish_check.state:
-            await timer_message.delete()
-            await message.bot.delete_message(chat_id=message.chat.id, message_id=timer_message.message_id - 1)
-            break
-
-    current_state = await state.get_state()
-    if current_state == BotState.replenish_check.state:
+    text = message.text or ""
+    if not text.isdecimal():
+        await message.answer("Укажите правильный ID (только цифры).")
+    elif not is_valid_xid(text):
+        await message.answer("Слишком короткий ID" if len(text) <= 6 else "Слишком длинный ID")
+    else:
+        await state.update_data(user_xbet_id=text)
+        await state.set_state(BotState.replenish_sum)
         await message.answer(
-            "<tg-emoji emoji-id='5312212278374861302'>🐬</tg-emoji> Время на оплату вышло. Если вы не отправили чек — операция отменена.",
-            reply_markup=buttons.main_kb(message.from_user.id)
+            "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Введите сумму пополнения СОМ\n"
+            "<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: 50\n"
+            "<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Максимальная: 100 000",
+            reply_markup=buttons.main_sums_kb(),
         )
+
+
+async def replenish_sum_handler(message: Message, state: FSMContext) -> None:
+    text = message.text or ""
+    if not text.isdecimal():
+        await message.answer("Введите сумму пополнения!")
+        return
+    if not 50 <= int(text) <= 100_000:
+        await message.answer("\nМинимальная: 50\nМаксимальная: 100 000")
+        return
+
+    data = await state.get_data()
+    props = database.get_props_by_id(data.get("props_id"))
+    if not props:
         await state.clear()
+        await message.answer("Этот способ пополнения больше недоступен.",
+                             reply_markup=buttons.main_kb(message.from_user.id))
+        return
+
+    await state.set_state(BotState.replenish_check)
+    await state.update_data(amount=int(text))
+    await message.answer("<tg-emoji emoji-id='5406745015365943482'>⬇️</tg-emoji>")
+    requisites = await message.answer(
+        f"Сумма к оплате: {html.code(text)}\n\n"
+        f"Реквизиты: {html.code(html.quote(props[2]))}\nНажмите чтобы скопировать ☝\n\n"
+        "<tg-emoji emoji-id='6037193420680729470'>📱</tg-emoji> Отправьте УКАЗАННУЮ СУММУ\nна счёт и ОТПРАВЬТЕ ЧЕК", reply_markup=buttons.main_cancel_kb()
+    )
+    _timers[message.chat.id] = asyncio.create_task(timer(message, state, requisites))
+
+
+async def timer(message: Message, state: FSMContext, requisites: Message, duration: int = 600):
+    chat_id = message.chat.id
+    me = asyncio.current_task()
+    timer_message = await message.answer(WAIT_TEXT.format(*divmod(duration, 60)))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + duration
+    shown = duration
+
+    while (remaining := round(deadline - loop.time())) > 0:
+        await asyncio.sleep(1)
+        # Пользователь отправил чек, отменил операцию или начал новую
+        if _timers.get(chat_id) is not me or await state.get_state() != BotState.replenish_check.state:
+            for sent in (timer_message, requisites):
+                try:
+                    await sent.delete()
+                except TelegramAPIError:
+                    pass
+            break
+        # Редактируем раз в 5 секунд, чтобы не упираться в лимиты Telegram
+        if remaining != shown and (remaining % 5 == 0 or remaining <= 10):
+            try:
+                await timer_message.edit_text(WAIT_TEXT.format(*divmod(remaining, 60)))
+                shown = remaining
+            except TelegramBadRequest as e:
+                logging.debug("Таймер: %s", e)
+            except TelegramAPIError as e:
+                logging.warning("Таймер: %s", e)
+    else:
+        if _timers.get(chat_id) is me and await state.get_state() == BotState.replenish_check.state:
+            await state.clear()
+            await message.answer(
+                "<tg-emoji emoji-id='5312212278374861302'>🐬</tg-emoji> Время на оплату вышло. "
+                "Если вы не отправили чек — операция отменена.",
+                reply_markup=buttons.main_kb(message.from_user.id),
+            )
+
+    if _timers.get(chat_id) is me:
+        del _timers[chat_id]
+
+
+def user_label(message: Message) -> str:
+    user = message.from_user
+    return f"@{user.username}" if user.username else html.quote(user.first_name)
+
+
+def new_request_id() -> int:
+    return database.generate_unique_id(random.randint(100000, 999999))
+
+
+def accepted_text(payment_id: int) -> str:
+    return (
+        f"<tg-emoji emoji-id='5258274739041883702'>🔍</tg-emoji> Заявка {payment_id} в рассмотрении...\n"
+        "<tg-emoji emoji-id='5312161417372142817'>🍑</tg-emoji> Вы получите уведомление о зачислении средств\n\n"
+        f"В случае неполадок → @{html.quote(constants.bot_admin)}"
+    )
+
 
 async def replenish_check_handler(message: Message, state: FSMContext):
-    await state.update_data(user_id=message.chat.id)
-    
-    
     data = await state.get_data()
-    xid = data.get("user_xbet_id")
-    method = data.get("replenish")
-    amount = data.get("amount")
-    
-    
-    random_id = random.randint(100000, 999999)
-    payment_id = database.generate_unique_id(random_id)
-    
-    database.update_user(message.chat.id, message.from_user.username, xid)
-    database.update_payment_history(payment_id, message.chat.id, message.from_user.username, xid, amount, method)
-    
-    await(message.answer(f"<tg-emoji emoji-id='5258274739041883702'>🔍</tg-emoji> Заявка {payment_id} в расмотрении...\n<tg-emoji emoji-id='5312161417372142817'>🍑</tg-emoji> Вы получите уведомление о зачислении средств\n\nВ случае неполадок → @{constants.bot_admin}", reply_markup=None))
-    
-    database.update_user_current_payment(message.chat.id, payment_id)
-     
-    await message.bot.forward_message(constants.replenish_chat_id, message.chat.id, message.message_id)
-    if message.from_user.username != None:
-     await message.bot.send_message(constants.replenish_chat_id, f"Пользователь: @{message.from_user.username}\nMELBET ID: {html.code(xid)}\nМетод: {method}\nСумма: {amount}")
-    else:
-     await message.bot.send_message(constants.replenish_chat_id, f"Пользователь: {message.from_user.first_name}\nMELBET ID: {html.code(xid)}\nМетод: {method}\nСумма: {amount}")    
-    await message.bot.send_message(constants.replenish_chat_id, str(payment_id), reply_markup=buttons.main_inline_admin_replenish_kb())
+    # Меняем состояние сразу, чтобы второй чек не создал вторую заявку
     await state.set_state(BotState.waiting_response)
+    xid, method, amount = data.get("user_xbet_id"), data.get("replenish"), data.get("amount")
+    chat_id = message.chat.id
+    payment_id = new_request_id()
 
+    database.update_user(chat_id, message.from_user.username, xid)
+    database.update_payment_history(payment_id, chat_id, message.from_user.username, xid, amount, method)
+    database.update_user_current_payment(chat_id, payment_id)
 
+    try:
+        await message.bot.forward_message(constants.replenish_chat_id, chat_id, message.message_id)
+        await message.bot.send_message(
+            constants.replenish_chat_id,
+            f"Пользователь: {user_label(message)}\nMELBET ID: {html.code(xid)}\n"
+            f"Метод: {html.quote(method)}\nСумма: {amount}",
+        )
+        await message.bot.send_message(constants.replenish_chat_id, str(payment_id),
+                                       reply_markup=buttons.main_inline_admin_replenish_kb())
+    except TelegramAPIError:
+        # Заявка не дошла до админов - не оставляем пользователя заблокированным
+        logging.exception("Заявка на пополнение %s не отправлена", payment_id)
+        database.delete_payment(payment_id)
+        await state.clear()
+        await message.answer("Не удалось отправить заявку. Попробуйте ещё раз.",
+                             reply_markup=buttons.main_kb(message.from_user.id))
+        return
+
+    await message.answer(accepted_text(payment_id))
 
 
 # ----------------------------------------------------------------------------------------------------
 
 
-async def withdraw_query_handler(callback: CallbackQuery, state) -> None:
-    if callback.data == "withdraw1" or callback.data == "withdraw2" or callback.data == "withdraw3":
-        await state.set_state(BotState.withdraw_props)
-        await callback.message.edit_reply_markup(None)
-        
-        if(callback.data == "withdraw1"):
-            await state.update_data(withdraw="QR (Любой банк)")
-            await callback.message.edit_text("Метод вывода: " + "QR (Любой банк)")
-            await callback.message.answer("Отправьте <tg-emoji emoji-id='5309771942381785364'>🏪</tg-emoji> в виде фото (файлы не принимаются)")
-        if(callback.data == "withdraw2"):
-            await state.update_data(withdraw="QR")
-            await callback.message.edit_text("Метод вывода: " + "QR")
-            await callback.message.answer_photo("Отправьте свой QR")
-        if(callback.data == "withdraw3"):
-            await state.update_data(withdraw="По номеру карты")
-            await callback.message.edit_text("Метод вывода: " + "По номеру карты")
-            await callback.message.answer("Введите номер кошелка")
+WITHDRAW_METHODS = {
+    "withdraw1": ("QR (Любой банк)", "Отправьте <tg-emoji emoji-id='5309771942381785364'>🏪</tg-emoji> в виде фото (файлы не принимаются)"),
+    "withdraw2": ("QR", "Отправьте свой QR"),
+    "withdraw3": ("По номеру карты", "Введите номер кошелька"),
+}
+
+
+async def withdraw_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+    if callback.data not in WITHDRAW_METHODS:
+        return
+    method, prompt = WITHDRAW_METHODS[callback.data]
+    await state.set_state(BotState.withdraw_props)
+    await state.update_data(withdraw=method)
+    await callback.message.edit_text(f"Метод вывода: {method}")
+    await callback.message.answer(prompt)
+
 
 async def withdraw_props_handler(message: Message, state: FSMContext) -> None:
-      try:    
-       if message.photo:
-        photo = message.photo[-1]
-        file = await message.bot.get_file(photo.file_id)
-        new_path = os.path.join(IMG_DIR, f"{message.from_user.id}.jpg")
-        xid = database.get_user_data(message.chat.id)
-        if xid:
-            await message.bot.download_file(file.file_path, destination=new_path)
-            await message.answer("Введите ID(Номер счёта) MELBET!", reply_markup=buttons.main_id_kb(xid))
-            await state.set_state(BotState.withdraw_id)
-        else:
-            await message.answer("<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> Вывод доступен только тем пользователям, которые\nосуществляли пополнение через нашего бота", reply_markup=buttons.main_kb(message.from_user.username))
-            state.clear()
-       else: 
-          await message.answer("Пожалуйста загрузите фотографию", reply_markup=buttons.main_cancel_kb())
-      except Exception:
-          await message.answer("Exception error! Try again")
+    if not message.photo:
+        await message.answer("Пожалуйста загрузите фотографию", reply_markup=buttons.main_cancel_kb())
+        return
+
+    xid = database.get_user_data(message.chat.id)
+    if not xid:
+        await state.clear()
+        await message.answer(
+            "<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> Вывод доступен только тем пользователям, "
+            "которые\nосуществляли пополнение через нашего бота",
+            reply_markup=buttons.main_kb(message.from_user.id),
+        )
+        return
+
+    # Храним file_id: Telegram уже хранит фото, скачивать его на диск не нужно
+    await state.update_data(qr_file_id=message.photo[-1].file_id)
+    await state.set_state(BotState.withdraw_id)
+    await message.answer("Введите ID(Номер счёта) MELBET!", reply_markup=buttons.main_id_kb(xid))
+
 
 async def withdraw_id_handler(message: Message, state: FSMContext) -> None:
-      if message.text.isdigit():
-            id_length = len(message.text)
-            if id_length > 6:
-                await state.update_data(user_xbet_id=message.text)
-                await state.set_state(BotState.withdraw_sum)
-                
-                await message.answer("<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Укажите сумму вывода СОМ.\n<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: 150", reply_markup=buttons.main_cancel_kb())
-            else:
-                await message.answer("Слишком короткий код")
-      else:
-            await message.answer("Укажите правильный ID (только цифры).")           
+    text = message.text or ""
+    if not text.isdecimal():
+        await message.answer("Укажите правильный ID (только цифры).")
+    elif not is_valid_xid(text):
+        await message.answer("Слишком короткий ID" if len(text) <= 6 else "Слишком длинный ID")
+    else:
+        await state.update_data(user_xbet_id=text)
+        await state.set_state(BotState.withdraw_sum)
+        await message.answer(
+            "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Укажите сумму вывода СОМ.\n"
+            "<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: 150",
+            reply_markup=buttons.main_cancel_kb(),
+        )
+
 
 async def withdraw_sum_handler(message: Message, state: FSMContext) -> None:
-    if message.text.isdigit():
-        user_sum = int(message.text)
-        if user_sum > 149:
-            await state.update_data(user_sum=message.text)
-            await state.set_state(BotState.withdraw_code)
-            
-            await message.answer(f"Заходим<tg-emoji emoji-id='5379739107117249396'>🫡</tg-emoji>👇🏻\n<tg-emoji emoji-id='5309974037772928528'>⚙️</tg-emoji> 1. Настройки!\n<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 2. Вывести со счета!\n<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 3. Наличными \n<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 4. Сумму для Вывода!\n(Выбираем адрес, Mobcash)\n<tg-emoji emoji-id='5465542769755826716'>✅</tg-emoji> 5. Подтвердить\n<tg-emoji emoji-id='5454419255430767770'>📎</tg-emoji> 6. Получить Код!\n<tg-emoji emoji-id='5258079378159453410'>✈️</tg-emoji> 7. Отправить его нам")
-            await message.answer("Введите код от MELBET", reply_markup=buttons.main_cancel_kb())
-        else:
-            await message.answer("Мимиальная сумма вывода 150 СОМ")             
+    text = message.text or ""
+    data = await state.get_data()
+    if not (text.isdecimal() and len(text) <= 12 and int(text) >= 150):
+        await message.answer("Минимальная сумма вывода 150 СОМ")
+        return
+    await state.update_data(user_sum=int(text))
+    await state.set_state(BotState.withdraw_code)
+    path = os.path.join("bot/images", "withdraw.png")
+    withdraw_photo = FSInputFile(path)  
+    await message.answer_photo(photo=withdraw_photo, caption=f"Введите ваш код для вывода для ID {data.get('user_xbet_id')}\n\nАдрес: Бишкек > Jumpay:")
+    await message.answer("Введите код от MELBET", reply_markup=buttons.main_cancel_kb())
+
 
 async def withdraw_code_handler(message: Message, state: FSMContext) -> None:
-    length = len(message.text)
-    if(length > 3):
-        await state.update_data(code=message.text)
-        await state.update_data(user_id=message.chat.id)
-        
-        data = await state.get_data()
-        method = data.get("withdraw")
-        props = "QR"
-        xid = data.get("user_xbet_id")
-        amount = data.get("user_sum")
-        code = message.text
-        username = message.from_user.username
-        
-        random_id = random.randint(100000, 999999)
-        payment_id = database.generate_unique_id(random_id)
-        
-        database.update_user_current_payment(message.chat.id, payment_id)
-        database.update_withdraw_history(payment_id, message.chat.id, username, xid, amount, code, method, props)
-        
-        
-        await(message.answer(f"<tg-emoji emoji-id='5258274739041883702'>🔍</tg-emoji> Заявка {payment_id} в расмотрении...\n<tg-emoji emoji-id='5312161417372142817'>🍑</tg-emoji> Вы получите уведомление о зачислении средств\n\nВ случае неполадок → @{constants.bot_admin}", reply_markup=None))
-        
+    code = (message.text or "").strip()
+    if not 3 < len(code) <= 32:
+        await message.answer("Введите код от MELBET", reply_markup=buttons.main_cancel_kb())
+        return
 
-        path = os.path.join(IMG_DIR, f"{message.from_user.id}.jpg")
-        photof = FSInputFile(path)
-        if message.from_user.username != None:
-         await message.bot.send_photo(chat_id=constants.withdraw_chat_id, photo=photof, caption=f"{html.bold('ЗАПРОС НА ВЫВОД')}\n\nПользователь: @{username}\nМетод: {method}\nРеквизит: {html.code(props)}\nMELBET ID: {html.code(xid)}\nКод: {html.code(code)}\nСумма: {amount}")
-         os.remove(path)
-        else:
-         await message.bot.send_photo(chat_id=constants.withdraw_chat_id, photo=photof, caption=f"{html.bold('ЗАПРОС НА ВЫВОД')}\n\nПользователь: @{message.from_user.first_name}\nМетод: {method}\nРеквизит: {html.code(props)}\nMELBET ID: {html.code(xid)}\nКод: {html.code(code)}\nСумма: {amount}")   
-         os.remove(path)        
-        await message.bot.send_message(constants.withdraw_chat_id, str(payment_id), reply_markup=buttons.main_inline_admin_withdraw_kb())
-        await state.set_state(BotState.waiting_response)            
-        
-        
+    data = await state.get_data()
+    await state.set_state(BotState.waiting_response)
+    method, xid, amount = data.get("withdraw"), data.get("user_xbet_id"), data.get("user_sum")
+    props = "QR"
+    chat_id = message.chat.id
+    payment_id = new_request_id()
+
+    database.update_withdraw_history(payment_id, chat_id, message.from_user.username, xid, amount, code, method, props)
+    database.update_user_current_payment(chat_id, payment_id)
+
+    try:
+        await message.bot.send_photo(
+            chat_id=constants.withdraw_chat_id,
+            photo=data.get("qr_file_id"),
+            caption=(
+                f"{html.bold('ЗАПРОС НА ВЫВОД')}\n\nПользователь: {user_label(message)}\n"
+                f"Метод: {method}\nРеквизит: {html.code(props)}\nMELBET ID: {html.code(xid)}\n"
+                f"Код: {html.code(html.quote(code))}\nСумма: {amount}"
+            ),
+        )
+        await message.bot.send_message(constants.withdraw_chat_id, str(payment_id),
+                                       reply_markup=buttons.main_inline_admin_withdraw_kb())
+    except TelegramAPIError:
+        logging.exception("Заявка на вывод %s не отправлена", payment_id)
+        database.delete_withdraw(payment_id)
+        await state.clear()
+        await message.answer("Не удалось отправить заявку. Попробуйте ещё раз.",
+                             reply_markup=buttons.main_kb(message.from_user.id))
+        return
+
+    await message.answer(accepted_text(payment_id))
+
+
+# ---------- Розыгрыши (отключены) ----------
+
 # async def pariticipate_contest_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
 #     if callback.data == "participate":
 #      await state.set_state(BotState.contest_participate)
@@ -250,4 +302,4 @@ async def withdraw_code_handler(message: Message, state: FSMContext) -> None:
 #      full_name = message.from_user.full_name
 #      database.insert_to_or_create_table_for_current_contest(contest_id, chat_id, username, full_name, user_answer)
 #      await message.answer("Ответ принят. В случае выигрыша бот оповестит вас. Удачи 💲", reply_markup=buttons.main_kb(message.from_user.username))
-#      await state.clear()  
+#      await state.clear()

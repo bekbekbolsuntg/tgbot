@@ -119,7 +119,6 @@ async def command_start_handler(message: Message, state: FSMContext, user: User 
         f"<tg-emoji emoji-id='5199885118214255386'>👋</tg-emoji> Здравствуйте, {html.bold(html.quote(user.full_name))}!\n\n"
         "<tg-emoji emoji-id='5787537876686213037'>⚡</tg-emoji> Пополнение/Вывод: 0%\n"
         "<tg-emoji emoji-id='5323772371830588991'>🫡</tg-emoji> Работаем 24/7\n"
-        "<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji> Все ваши транзакции защищены\n\n"
         f"<tg-emoji emoji-id='5312365458383474419'>❓</tg-emoji> Служба поддержки: @{html.quote(constants.bot_admin)}",
         reply_markup=buttons.main_kb(user.id),
     )
@@ -156,15 +155,10 @@ async def profile_handler(message: Message, state: FSMContext):
     level = math.floor((points / 100) * replenish_sum / 100)
     member = await message.bot.get_chat_member(constants.channel, user.id)
     role = "<b>Админ</b>" if member.status in ("administrator", "creator") else "Пользователь"
-    id_lines = "".join(
-        f"<tg-emoji emoji-id='5293994405789718969'>◻️</tg-emoji> {html.quote(name)} ID: {html.code(xid)}\n"
-        for name, xid in xids
-    )
     await message.answer(
         f"--------- {html.bold(html.quote(user.full_name))} ---------\n"
         f"<tg-emoji emoji-id='5309762875705823313'>✅</tg-emoji> Статус: {role}\n"
         f"<tg-emoji emoji-id='5312014881677934423'>➕</tg-emoji> Уровень: {level}\n\n"
-        f"{id_lines}"
         f"<tg-emoji emoji-id='5310191758255099001'>👛</tg-emoji> Пополнения: {points}\n"
         f"Сумма пополнений: {replenish_sum}\n\n"
         f"<tg-emoji emoji-id='5309771942381785364'>🏪</tg-emoji> Выводы: {len(withdraws)}\n"
@@ -268,7 +262,7 @@ async def accept_replenish_query_handler(callback: CallbackQuery) -> None:
     await notify_user(callback, user_id,
         f'<tg-emoji emoji-id="5312326644764018054">✅</tg-emoji> Заявка №{payment_id} была успешно обработана.\n\n'
         f'<tg-emoji emoji-id="5310191758255099001">👛</tg-emoji> Сумма: {amount}\n'
-        f'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji> {html.quote(service)} ID: {xid}\n'
+        f'{'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji>' if html.quote(service) == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if html.quote(service) == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if html.quote(service) == 3 else ""} ID: {xid}\n'
         f'<tg-emoji emoji-id="5309762875705823313">✅</tg-emoji> Метод: {html.quote(method)}')
     await finish_request(callback, "Одобрен")
 
@@ -297,9 +291,9 @@ async def accept_withdraw_query_handler(callback: CallbackQuery) -> None:
     await notify_user(callback, user_id,
         f'<tg-emoji emoji-id="5312326644764018054">✅</tg-emoji> Заявка №{payment_id} была успешно обработана.\n\n'
         f'<tg-emoji emoji-id="5310191758255099001">👛</tg-emoji> Сумма: {amount}\n'
-        f'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji> {html.quote(service)} ID: {xid}\n'
+        f'{'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji>' if html.quote(service) == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if html.quote(service) == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if html.quote(service) == 3 else ""} ID: {xid}\n'
         f'<tg-emoji emoji-id="5309762875705823313">✅</tg-emoji> Метод: {html.quote(method)}\n'
-        f'<tg-emoji emoji-id="5379739107117249396">🫡</tg-emoji> {html.quote(service)} Код: {html.quote(str(code))}\n'
+        f'{'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji>' if html.quote(service) == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if html.quote(service) == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if html.quote(service) == 3 else ""} Код: {html.quote(str(code))}\n'
         f'<tg-emoji emoji-id="5309771942381785364">🏪</tg-emoji> Реквизиты: {html.quote(props)}')
     await finish_request(callback, "Одобрен")
 

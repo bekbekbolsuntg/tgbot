@@ -111,7 +111,7 @@ def qr_edit_kb():
 
 def services_kb(services):
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=name, callback_data=f"service:{service_id}")]
+        [InlineKeyboardButton(text=name, icon_custom_emoji_id=f"{5379739107117249396 if service_id == 1 else 5296381187835594597 if service_id == 2 else 5257969358277222885}", callback_data=f"service:{service_id}")]
         for service_id, name, _ in services
     ])
 

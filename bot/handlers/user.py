@@ -31,7 +31,7 @@ async def replenish_query_handler(callback: CallbackQuery, state: FSMContext) ->
     data = await state.get_data()
     xid = database.get_user_xid(callback.message.chat.id, data["service_id"])
     await callback.message.answer(
-        f"<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) {html.quote(data['service'])}!",
+        f"<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) {"<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji>" if data['service_id'] == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if data['service_id'] == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if data['service_id'] == 3 else ""}",
         reply_markup=buttons.main_id_kb(xid) if xid else buttons.main_cancel_kb(),
     )
 
@@ -244,7 +244,7 @@ async def withdraw_props_handler(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     service_xid = database.get_user_xid(message.chat.id, data["service_id"])
     await message.answer(
-        f"Введите ID(Номер счёта) {html.quote(data['service'])}!",
+         f"<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) {"<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji>" if data['service_id'] == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if data['service_id'] == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if data['service_id'] == 3 else ""}",
         reply_markup=buttons.main_id_kb(service_xid) if service_xid else buttons.main_cancel_kb(),
     )
 
@@ -266,26 +266,26 @@ async def withdraw_id_handler(message: Message, state: FSMContext) -> None:
         )
 
 
-MELBET_INSTRUCTION = (
-    "Заходим<tg-emoji emoji-id='5379739107117249396'>🫡</tg-emoji>👇🏻\n"
-    "<tg-emoji emoji-id='5309974037772928528'>⚙️</tg-emoji> 1. Настройки!\n"
-    "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 2. Вывести со счета!\n"
-    "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 3. Наличными \n"
-    "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 4. Сумму для Вывода!\n"
-    "(Выбираем адрес, Mobcash)\n"
-    "<tg-emoji emoji-id='5465542769755826716'>✅</tg-emoji> 5. Подтвердить\n"
-    "<tg-emoji emoji-id='5454419255430767770'>📎</tg-emoji> 6. Получить Код!\n"
-    "<tg-emoji emoji-id='5258079378159453410'>✈️</tg-emoji> 7. Отправить его нам"
-)
+# MELBET_INSTRUCTION = (
+#     "Заходим<tg-emoji emoji-id='5379739107117249396'>🫡</tg-emoji>👇🏻\n"
+#     "<tg-emoji emoji-id='5309974037772928528'>⚙️</tg-emoji> 1. Настройки!\n"
+#     "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 2. Вывести со счета!\n"
+#     "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 3. Наличными \n"
+#     "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 4. Сумму для Вывода!\n"
+#     "(Выбираем адрес, Mobcash)\n"
+#     "<tg-emoji emoji-id='5465542769755826716'>✅</tg-emoji> 5. Подтвердить\n"
+#     "<tg-emoji emoji-id='5454419255430767770'>📎</tg-emoji> 6. Получить Код!\n"
+#     "<tg-emoji emoji-id='5258079378159453410'>✈️</tg-emoji> 7. Отправить его нам"
+# )
 
 
-def withdraw_instruction(service_id: int, name: str) -> str:
-    service = database.get_service(service_id)
-    if service and service[2]:
-        return service[2]
-    if service_id == 1:
-        return MELBET_INSTRUCTION
-    return f"Получите код вывода в {html.quote(name)} и отправьте его нам."
+# def withdraw_instruction(service_id: int, name: str) -> str:
+#     service = database.get_service(service_id)
+#     if service and service[2]:
+#         return service[2]
+#     if service_id == 1:
+#         return MELBET_INSTRUCTION
+#     return f"Получите код вывода в {html.quote(name)} и отправьте его нам."
 
 
 async def withdraw_sum_handler(message: Message, state: FSMContext) -> None:
@@ -302,8 +302,8 @@ async def withdraw_sum_handler(message: Message, state: FSMContext) -> None:
 
     await state.update_data(user_sum=int(text))
     await state.set_state(BotState.withdraw_code)
-    await message.answer(withdraw_instruction(data["service_id"], data["service"]))
-    await message.answer_photo(photo=withdraw_photo, caption=f"Введите код от {html.quote(data['service'])}\n\nАдрес: Бишкек > Jumpay:", reply_markup=buttons.main_cancel_kb())
+    # await message.answer(withdraw_instruction(data["service_id"], data["service"]))
+    await message.answer_photo(photo=withdraw_photo, caption=f"Введите код от {html.quote(data['service'])}\n\nАдрес: Манас > Jumpay:", reply_markup=buttons.main_cancel_kb())
 
 
 async def withdraw_code_handler(message: Message, state: FSMContext) -> None:

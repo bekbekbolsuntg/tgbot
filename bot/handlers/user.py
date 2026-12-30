@@ -158,7 +158,7 @@ async def replenish_sum_handler(message: Message, state: FSMContext) -> None:
 async def send_requisites(message: Message, props, amount: str) -> Message:
     """Текстовые реквизиты или фото QR с кнопками-ссылками."""
     props_id, _, value, _ = props
-    send_text = "<tg-emoji emoji-id='6037193420680729470'>📱</tg-emoji> Отправьте УКАЗАННУЮ СУММУ\nна счёт и ОТПРАВЬТЕ ЧЕК"
+    send_text = "<tg-emoji emoji-id='5431900484199783449'>📱</tg-emoji> Отправьте УКАЗАННУЮ СУММУ\nна счёт и ОТПРАВЬТЕ ЧЕК"
     photo = database.get_props_photo(props_id)
     if not photo:
         return await message.answer(

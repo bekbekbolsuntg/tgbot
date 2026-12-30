@@ -6,7 +6,8 @@ from pathlib import Path
 from aiogram import html
 from aiogram.fsm.context import FSMContext
 from aiogram.types import Message
-
+import aiohttp
+from bot.services import servcul
 import constants
 from bot.database import database
 from bot.handlers.main import BotState, EditBot
@@ -324,6 +325,14 @@ async def admin_ops(message: Message, state: FSMContext) -> None:
                                  reply_markup=main_cancel_kb())
         case "📊 Статистика":
             await show_stats(message)
+        case "🏦 Баланс кассы":
+          async with aiohttp.ClientSession() as s:
+            try:
+                r = await servcul.balance(s)
+                text = f"💰 Баланс кассы: {r.get('Balance')}\n📊 Лимит: {r.get('Limit')}"
+            except servcul.ServculError as e:
+                text = f"⚠️ Не удалось получить баланс: {e}"
+            await message.answer(text, reply_markup=main_admin_kb(message.from_user.id))
         case "История":
             await show_history(message)
         case "Откл/Вкл бота":

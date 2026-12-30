@@ -1,6 +1,7 @@
 import logging
 import math
 
+
 from aiogram import html
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
@@ -10,7 +11,7 @@ from aiogram.types import CallbackQuery, Message, User
 import constants
 from bot.database import database
 from bot.keyboards import buttons
-
+from bot.services import servcul
 
 class EditBot(StatesGroup):
     waiting_for_bot_status = State()
@@ -253,19 +254,30 @@ ALREADY_DONE = "Заявка уже обработана или не найде�
 async def accept_replenish_query_handler(callback: CallbackQuery) -> None:
     payment_id = int(callback.message.text)
     payment = database.get_payment_by_id(payment_id)
-    if not payment or not database.update_payment_status_by_id(payment_id):
+    if not payment or payment[7] != "pending":
         await callback.answer(ALREADY_DONE, show_alert=True)
         return
 
     _, _, user_id, _, xid, amount, method, _, service = payment
+
+    # Вызов API: пополнение счёта игрока
+    ok, msg = await servcul.deposit_request(int(xid), amount)
+    if not ok:
+        await callback.answer(f"API: {msg}", show_alert=True)
+        logging.warning("Deposit %s (xid=%s) не прошёл: %s", payment_id, xid, msg)
+        return
+
+    if not database.update_payment_status_by_id(payment_id):
+        await callback.answer(ALREADY_DONE, show_alert=True)
+        return
+
     database.update_user_points(user_id)
     await notify_user(callback, user_id,
         f'<tg-emoji emoji-id="5312326644764018054">✅</tg-emoji> Заявка №{payment_id} была успешно обработана.\n\n'
         f'<tg-emoji emoji-id="5310191758255099001">👛</tg-emoji> Сумма: {amount}\n'
-        f'{'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji>' if html.quote(service) == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if html.quote(service) == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if html.quote(service) == 3 else ""} ID: {xid}\n'
+        f'ID: {xid}\n'
         f'<tg-emoji emoji-id="5309762875705823313">✅</tg-emoji> Метод: {html.quote(method)}')
     await finish_request(callback, "Одобрен")
-
 
 async def cancel_replenish_query_handler(callback: CallbackQuery) -> None:
     payment_id = int(callback.message.text)

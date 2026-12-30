@@ -8,6 +8,7 @@ from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 
+from bot.services import servcul
 import constants
 from bot.database import database
 from bot.handlers.main import BotState
@@ -48,18 +49,31 @@ async def replenish_id_handler(message: Message, state: FSMContext) -> None:
     text = message.text or ""
     if not text.isdecimal():
         await message.answer("Укажите правильный ID (только цифры).")
-    elif not is_valid_xid(text):
+        return
+    if not is_valid_xid(text):
         await message.answer("Слишком короткий ID" if len(text) <= 6 else "Слишком длинный ID")
-    else:
-        await state.update_data(user_xbet_id=text)
-        await state.set_state(BotState.replenish_sum)
-        limits = database.get_limits()
+        return
+
+    ok, player, err, api_error = await servcul.find_user_request(int(text))
+    if not ok:
         await message.answer(
-            "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Введите сумму пополнения СОМ\n"
-            f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: {money(limits['min_replenish'])}\n"
-            f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Максимальная: {money(limits['max_replenish'])}",
-            reply_markup=buttons.main_sums_kb(),
+            f"<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> {html.quote(err)}.\n"
+            + ("Попробуйте позже." if api_error else "Проверьте ID и введите снова."),
+            reply_markup=buttons.main_cancel_kb(),
         )
+        return
+
+    await state.update_data(user_xbet_id=text)
+    await state.set_state(BotState.replenish_sum)
+    limits = database.get_limits()
+    name = html.quote(player.get("Name") or player.get("name") or "")
+    await message.answer(
+        f"<tg-emoji emoji-id='5309762875705823313'>✅</tg-emoji> Игрок: {name}\n\n"
+        "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Введите сумму пополнения СОМ\n"
+        f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: {money(limits['min_replenish'])}\n"
+        f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Максимальная: {money(limits['max_replenish'])}",
+        reply_markup=buttons.main_sums_kb(),
+    )
 
 
 async def replenish_sum_handler(message: Message, state: FSMContext) -> None:
@@ -253,17 +267,30 @@ async def withdraw_id_handler(message: Message, state: FSMContext) -> None:
     text = message.text or ""
     if not text.isdecimal():
         await message.answer("Укажите правильный ID (только цифры).")
-    elif not is_valid_xid(text):
+        return
+    if not is_valid_xid(text):
         await message.answer("Слишком короткий ID" if len(text) <= 6 else "Слишком длинный ID")
-    else:
-        await state.update_data(user_xbet_id=text)
-        await state.set_state(BotState.withdraw_sum)
-        low = database.get_limits()["min_withdraw"]
+        return
+
+    ok, player, err, api_error = await servcul.find_user_request(int(text))
+    if not ok:
         await message.answer(
-            "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Укажите сумму вывода СОМ.\n"
-            f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: {money(low)}",
+            f"<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> {html.quote(err)}.\n"
+            + ("Попробуйте позже." if api_error else "Проверьте ID и введите снова."),
             reply_markup=buttons.main_cancel_kb(),
         )
+        return
+
+    await state.update_data(user_xbet_id=text)
+    await state.set_state(BotState.withdraw_sum)
+    low = database.get_limits()["min_withdraw"]
+    name = html.quote(player.get("Name") or player.get("name") or "")
+    await message.answer(
+        f"<tg-emoji emoji-id='5309762875705823313'>✅</tg-emoji> Игрок: {name}\n\n"
+        "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Укажите сумму вывода СОМ.\n"
+        f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: {money(low)}",
+        reply_markup=buttons.main_cancel_kb(),
+    )
 
 
 # MELBET_INSTRUCTION = (

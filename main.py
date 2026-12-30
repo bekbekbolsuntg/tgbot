@@ -21,6 +21,7 @@ from bot.handlers.main import BotState, EditBot
 
 dp = Dispatcher(storage=MemoryStorage())
 
+
 def is_owner(event) -> bool:
     return constants.is_owner(event.from_user.id)
 
@@ -33,22 +34,19 @@ is_staff_chat = F.message.chat.id.in_({constants.replenish_chat_id, constants.wi
 
 
 def register_handlers() -> None:
-    # Порядок важен: срабатывает первый подходящий обработчик
     msg = dp.message.register
     callback = dp.callback_query.register
-    # Бот отвечает на сообщения только в личных чатах
     dp.message.filter(F.chat.type == "private")
 
-    # Команды и кнопки меню
     msg(main_handlers.command_start_handler, CommandStart())
     msg(main_handlers.clear_state, F.text == "clearbotstate404", is_owner)
     msg(main_handlers.cancel_handler, F.text == "Отменить")
     msg(main_handlers.profile_handler, F.text == "👤 Личный кабинет")
+    msg(main_handlers.referral_handler, F.text == "🎁 Рефералы")
     msg(main_handlers.replenish_handler, F.text == "Пополнение")
     msg(main_handlers.withdraw_handler, F.text == "Вывод")
     msg(main_handlers.instruction_handler, F.text == "Инструкция")
 
-    # ADMIN: общие разделы для владельцев и назначенных админов
     msg(admin_handlers.admin_handler, F.text == "⚙️ Настройки", is_staff)
     for handler, state_filter in (
         (admin_handlers.admin_ops, BotState.admin),
@@ -58,7 +56,6 @@ def register_handlers() -> None:
     ):
         msg(handler, state_filter, is_staff)
 
-    # Только для владельцев
     for handler, *filters in (
         (admin_handlers.handle_admin, EditBot.waiting_for_admin),
         (admin_handlers.handle_props_select, EditBot.waiting_for_props_select),
@@ -87,21 +84,19 @@ def register_handlers() -> None:
     ):
         msg(handler, *filters, is_owner)
 
-    # USER WITHDRAW
     msg(user_handlers.withdraw_props_handler, BotState.withdraw_props)
     msg(user_handlers.withdraw_id_handler, BotState.withdraw_id)
     msg(user_handlers.withdraw_sum_handler, BotState.withdraw_sum)
     msg(user_handlers.withdraw_code_handler, BotState.withdraw_code)
 
-    # USER REPLENISH
     msg(user_handlers.replenish_id_handler, BotState.replenish_id)
     msg(user_handlers.replenish_sum_handler, BotState.replenish_sum)
     msg(user_handlers.replenish_check_handler, BotState.replenish_check, F.photo)
 
-    # Кнопки с фиксированными данными регистрируются раньше кнопок по состояниям
     callback(main_handlers.start_bot_query_handler, F.data == "start_bot")
     callback(main_handlers.check_subscruibe_query_handler, F.data == "subscribe")
     callback(main_handlers.service_query_handler, F.data.startswith("service:"))
+    callback(main_handlers.cancel_service_query_handler, F.data == "cancel_service")
     callback(main_handlers.accept_replenish_query_handler, F.data == "accept", is_staff_chat)
     callback(main_handlers.cancel_replenish_query_handler, F.data == "cancel", is_staff_chat)
     callback(main_handlers.accept_withdraw_query_handler, F.data == "waccept", is_staff_chat)

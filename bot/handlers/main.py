@@ -1,7 +1,6 @@
 import logging
 import math
 
-
 from aiogram import html
 from aiogram.exceptions import TelegramAPIError
 from aiogram.fsm.context import FSMContext
@@ -12,6 +11,7 @@ import constants
 from bot.database import database
 from bot.keyboards import buttons
 from bot.services import servcul
+
 
 class EditBot(StatesGroup):
     waiting_for_bot_status = State()
@@ -109,6 +109,14 @@ async def command_start_handler(message: Message, state: FSMContext, user: User 
     user = user or message.from_user
     database.add_subscriber(user.id, user.username)
 
+    # Реферальный deep-link: /start ref_12345
+    if message.text and message.text.startswith("/start ref_"):
+        try:
+            referrer_id = int(message.text.split("ref_", 1)[1])
+            database.set_referrer(user.id, referrer_id)
+        except ValueError:
+            pass
+
     if not await is_available(message, state, user, off_emoji="5447445388183222331"):
         return
     if not await is_subscribed(message.bot, user.id):
@@ -117,10 +125,13 @@ async def command_start_handler(message: Message, state: FSMContext, user: User 
 
     await state.clear()
     await message.answer(
-        f"<tg-emoji emoji-id='5199885118214255386'>👋</tg-emoji> Здравствуйте, {html.bold(html.quote(user.full_name))}!\n\n"
-        "<tg-emoji emoji-id='5787537876686213037'>⚡</tg-emoji> Пополнение/Вывод: 0%\n"
-        "<tg-emoji emoji-id='5323772371830588991'>🫡</tg-emoji> Работаем 24/7\n"
-        f"<tg-emoji emoji-id='5312365458383474419'>❓</tg-emoji> Служба поддержки: @{html.quote(constants.bot_admin)}",
+        f"<tg-emoji emoji-id='5199885118214255386'>👋</tg-emoji> Привет, {html.bold(html.quote(user.full_name))}!\n\n"
+        "<tg-emoji emoji-id='5787537876686213037'>⚡</tg-emoji> Пополнение: 1-5 сек\n"
+        "<tg-emoji emoji-id='5310191758255099001'>👛</tg-emoji> Быстрые выводы\n"
+        "<tg-emoji emoji-id='5323772371830588991'>🫡</tg-emoji> Работаем: 24/7\n\n"
+        "<blockquote><tg-emoji emoji-id='5449601904147440135'>👑</tg-emoji> Лучший сервис для пополнений и выводов</blockquote>\n\n"
+        "<tg-emoji emoji-id='5312365458383474419'>❓</tg-emoji> Оператор: "
+        f"@{html.quote(constants.bot_admin)}",
         reply_markup=buttons.main_kb(user.id),
     )
 
@@ -168,20 +179,35 @@ async def profile_handler(message: Message, state: FSMContext):
     )
 
 
+async def referral_handler(message: Message, state: FSMContext):
+    if not await is_available(message, state, message.from_user):
+        return
+    bot_username = (await message.bot.get_me()).username
+    link = f"https://t.me/{bot_username}?start=ref_{message.chat.id}"
+    count = database.get_referral_count(message.chat.id)
+    earned = database.get_referral_earnings(message.chat.id)
+    await message.answer(
+        f"<tg-emoji emoji-id='5846008814129649022'>👥</tg-emoji> <b>Реферальная программа</b>\n\n"
+        f"Приглашайте друзей и получайте <b>4%</b> с каждого их пополнения.\n\n"
+        f"<tg-emoji emoji-id='5242381444491260849'>🟢</tg-emoji> Ваша ссылка:\n<code>{html.quote(link)}</code>\n\n"
+        f"<tg-emoji emoji-id='5453965363286925977'>📞</tg-emoji> Приглашено: {count}\n"
+        f"<tg-emoji emoji-id='5294318959288408627'>🗣</tg-emoji> Заработано: {earned} СОМ",
+        reply_markup=buttons.main_kb(message.from_user.id),
+    )
+
+
 async def replenish_handler(message: Message, state: FSMContext):
     if not await is_available(message, state, message.from_user):
         return
-    if not database.get_props():
+    if not database.get_qr_props():
         await message.answer("Способы пополнения временно недоступны.")
         return
-    await message.answer("<tg-emoji emoji-id='5406745015365943482'>⬇️</tg-emoji>", reply_markup=buttons.main_cancel_kb())
     await choose_service(message, state, BotState.replenish_service, ask_replenish_method)
 
 
 async def withdraw_handler(message: Message, state: FSMContext):
     if not await is_available(message, state, message.from_user):
         return
-    await message.answer("<tg-emoji emoji-id='5309771942381785364'>🏪</tg-emoji>", reply_markup=buttons.main_cancel_kb())
     await choose_service(message, state, BotState.withdraw_service, ask_withdraw_method)
 
 
@@ -198,9 +224,22 @@ async def choose_service(message: Message, state: FSMContext, select_state: Stat
 
 
 async def ask_replenish_method(message: Message, state: FSMContext) -> None:
+    props = database.get_qr_props()
+    if not props:
+        await message.answer("Способы пополнения временно недоступны.",
+                             reply_markup=buttons.main_kb(message.from_user.id))
+        await state.clear()
+        return
+    if len(props) == 1:
+        # единственный QR-реквизит — сразу ввод ID (фото/текст через send_id_request)
+        await state.set_state(BotState.replenish_id)
+        await state.update_data(replenish=props[0][1], props_id=props[0][0])
+        from bot.handlers import user as user_handlers
+        await user_handlers.send_id_request(message, state)
+        return
     await state.set_state(BotState.replenish)
     await message.answer("Выберите способ пополнения:",
-                         reply_markup=buttons.main_inline_replenish_kb(database.get_props()))
+                         reply_markup=buttons.main_inline_replenish_kb(props))
 
 
 async def ask_withdraw_method(message: Message, state: FSMContext) -> None:
@@ -225,6 +264,16 @@ async def service_query_handler(callback: CallbackQuery, state: FSMContext) -> N
     await state.update_data(service_id=service[0], service=service[1])
     await callback.message.edit_text(f"Сервис: {html.quote(service[1])}")
     await steps[current](callback.message, state)
+
+
+async def cancel_service_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
+    await callback.answer()
+    await state.clear()
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.message.answer(
+        "Отменено.",
+        reply_markup=buttons.main_kb(callback.from_user.id),
+    )
 
 
 async def check_subscruibe_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
@@ -254,30 +303,46 @@ ALREADY_DONE = "Заявка уже обработана или не найде�
 async def accept_replenish_query_handler(callback: CallbackQuery) -> None:
     payment_id = int(callback.message.text)
     payment = database.get_payment_by_id(payment_id)
-    if not payment or payment[7] != "pending":
+    if not payment or not database.update_payment_status_processing(payment_id):
         await callback.answer(ALREADY_DONE, show_alert=True)
         return
 
     _, _, user_id, _, xid, amount, method, _, service = payment
 
-    # Вызов API: пополнение счёта игрока
     ok, msg = await servcul.deposit_request(int(xid), amount)
     if not ok:
-        await callback.answer(f"API: {msg}", show_alert=True)
+        database.set_payment_status(payment_id, "pending")
+        hint = " (защита API от дубля — подождите 5 минут или отклоните)" if "100337" in msg else ""
+        await callback.answer(f"API: {msg}{hint}", show_alert=True)
         logging.warning("Deposit %s (xid=%s) не прошёл: %s", payment_id, xid, msg)
         return
 
-    if not database.update_payment_status_by_id(payment_id):
-        await callback.answer(ALREADY_DONE, show_alert=True)
-        return
-
+    database.set_payment_status(payment_id, "accepted")
     database.update_user_points(user_id)
+
+    # 4% рефереру
+    referrer_id = database.get_referrer(user_id)
+    if referrer_id:
+        bonus = int(amount) * 4 // 100
+        if bonus > 0:
+            database.add_referral_earnings(referrer_id, bonus)
+            try:
+                await callback.bot.send_message(
+                    referrer_id,
+                    f"👥 Ваш реферал пополнил на {amount} СОМ.\n"
+                    f"💰 Вам начислено 4%: {bonus} СОМ",
+                    reply_markup=buttons.main_kb(referrer_id),
+                )
+            except TelegramAPIError:
+                logging.warning("Не удалось уведомить реферера %s", referrer_id)
+
     await notify_user(callback, user_id,
         f'<tg-emoji emoji-id="5312326644764018054">✅</tg-emoji> Заявка №{payment_id} была успешно обработана.\n\n'
         f'<tg-emoji emoji-id="5310191758255099001">👛</tg-emoji> Сумма: {amount}\n'
         f'ID: {xid}\n'
         f'<tg-emoji emoji-id="5309762875705823313">✅</tg-emoji> Метод: {html.quote(method)}')
     await finish_request(callback, "Одобрен")
+
 
 async def cancel_replenish_query_handler(callback: CallbackQuery) -> None:
     payment_id = int(callback.message.text)
@@ -295,17 +360,25 @@ async def cancel_replenish_query_handler(callback: CallbackQuery) -> None:
 async def accept_withdraw_query_handler(callback: CallbackQuery) -> None:
     payment_id = int(callback.message.text)
     payment = database.get_withdraw_by_id(payment_id)
-    if not payment or not database.update_withdraw_status_by_id(payment_id):
+    if not payment or not database.update_withdraw_status_processing(payment_id):
         await callback.answer(ALREADY_DONE, show_alert=True)
         return
 
     _, _, user_id, _, xid, amount, code, method, props, _, service = payment
+
+    ok, msg = await servcul.payout_request(int(xid), str(code))
+    if not ok:
+        database.set_withdraw_status(payment_id, "pending")
+        await callback.answer(f"API: {msg}", show_alert=True)
+        logging.warning("Payout %s (xid=%s) не прошёл: %s", payment_id, xid, msg)
+        return
+
+    database.set_withdraw_status(payment_id, "accepted")
     await notify_user(callback, user_id,
         f'<tg-emoji emoji-id="5312326644764018054">✅</tg-emoji> Заявка №{payment_id} была успешно обработана.\n\n'
         f'<tg-emoji emoji-id="5310191758255099001">👛</tg-emoji> Сумма: {amount}\n'
-        f'{'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji>' if html.quote(service) == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if html.quote(service) == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if html.quote(service) == 3 else ""} ID: {xid}\n'
+        f'ID: {xid}\n'
         f'<tg-emoji emoji-id="5309762875705823313">✅</tg-emoji> Метод: {html.quote(method)}\n'
-        f'{'<tg-emoji emoji-id="5296459734197503138">✅</tg-emoji>' if html.quote(service) == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if html.quote(service) == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if html.quote(service) == 3 else ""} Код: {html.quote(str(code))}\n'
         f'<tg-emoji emoji-id="5309771942381785364">🏪</tg-emoji> Реквизиты: {html.quote(props)}')
     await finish_request(callback, "Одобрен")
 
@@ -325,32 +398,3 @@ async def cancel_withdraw_query_handler(callback: CallbackQuery) -> None:
 
 async def instruction_handler(message: Message, state: FSMContext):
     await message.answer("Инструкция", reply_markup=buttons.main_kb(message.from_user.id))
-
-
-# ---------- Розыгрыши (отключены) ----------
-
-# async def contest_handler(message: Message, state: FSMContext):
-#     contest = database.get_active_contest()
-#     if message.from_user.id == constants.owner: 
-#      await state.set_state(BotState.admin)
-#     else:
-#      await state.set_state(BotState.contest)
-     
-#     if not contest:
-#      await message.answer("В данный момент розыгрышей нет", reply_markup=buttons.main_contest_kb(message.from_user.id, contest, None))
-#     else:
-#      contest_id = contest[0]
-#      title = contest[1]
-#      description = contest[2]
-#      winner = contest[3] or "Ещё не выбран"
-#      path = os.path.join("bot/images", "contest.jpg")
-#      photo = FSInputFile(path)
-     
-#      participants = database.get_current_contest_all_participants(contest_id)
-#      participant = database.get_current_contest_participant(contest_id, message.chat.id)
-#      markup = buttons.join_contest_kb() if message.from_user.id != constants.owner and not participant else None
-     
-#      await message.answer("🏆", reply_markup=buttons.main_contest_kb(message.from_user.id, contest, participants))
-#      await message.answer_photo(photo, f"{title}\n\n{description}\n\nПобедитель: {winner}", reply_markup=markup)
-#      if participant:
-#          await message.answer(f"Вы участвуете ✅\n\nВаш ответ ({participant[3]})")

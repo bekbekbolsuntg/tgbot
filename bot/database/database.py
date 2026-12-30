@@ -55,9 +55,15 @@ def init_db():
             CREATE TABLE IF NOT EXISTS Settings (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS Admins (id INTEGER PRIMARY KEY, date TEXT);
             CREATE TABLE IF NOT EXISTS PropsLinks (id INTEGER PRIMARY KEY AUTOINCREMENT, props_id INTEGER NOT NULL, title TEXT, url TEXT);
+            CREATE TABLE IF NOT EXISTS Referrals (
+                user_id INTEGER PRIMARY KEY,
+                referrer_id INTEGER NOT NULL,
+                date TEXT
+            );
             INSERT OR IGNORE INTO Settings (key, value) VALUES ('min_replenish', 50), ('max_replenish', 100000), ('min_withdraw', 150);
             CREATE INDEX IF NOT EXISTS idx_payments_user ON Payments (user_id);
             CREATE INDEX IF NOT EXISTS idx_withdraws_user ON Withdraws (user_id);
+            CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON Referrals (referrer_id);
             INSERT OR IGNORE INTO Bot (id, admin, status) VALUES (1, 'crow', 'ACTIVE');
             INSERT OR IGNORE INTO Subscribers (id) SELECT id FROM Users;
             INSERT OR IGNORE INTO Subscribers (id) SELECT user_id FROM Payments;
@@ -66,6 +72,8 @@ def init_db():
         columns = [row[1] for row in conn.execute("PRAGMA table_info(Users)")]
         if "points" not in columns:
             conn.execute("ALTER TABLE Users ADD COLUMN points INTEGER")
+        if "referral_balance" not in columns:
+            conn.execute("ALTER TABLE Users ADD COLUMN referral_balance INTEGER NOT NULL DEFAULT 0")
         if "photo" not in [row[1] for row in conn.execute("PRAGMA table_info(Props)")]:
             conn.execute("ALTER TABLE Props ADD COLUMN photo TEXT")
 
@@ -131,6 +139,12 @@ def update_qr(link: str):
 def get_props():
     return _fetchall("SELECT id, name, props, status FROM Props")
 
+def get_qr_props():
+    """Только QR-реквизиты (с фото) — для меню пополнения."""
+    return _fetchall(
+        "SELECT id, name, props, status FROM Props WHERE photo IS NOT NULL AND photo != ''"
+    )
+
 def get_props_by_id(props_id):
     return _fetchone("SELECT id, name, props, status FROM Props WHERE id = ?", (props_id,))
 
@@ -187,7 +201,6 @@ def get_service(service_id):
 def add_service(name):
     """False, если такой сервис уже есть. Удалённый ранее сервис восстанавливается."""
     with get_connection() as conn:
-        # casefold, а не lower() из SQLite: он понимает и кириллицу
         rows = conn.execute("SELECT id, name, active FROM Services").fetchall()
         for service_id, existing, active in rows:
             if existing.casefold() == name.casefold():
@@ -321,6 +334,37 @@ def get_user_points(user_id):
     return row[0] if row else None
 
 
+# ---------- Рефералы ----------
+
+def set_referrer(user_id: int, referrer_id: int) -> bool:
+    """Привязывает реферера, если у пользователя его ещё нет и это не сам себя."""
+    if user_id == referrer_id:
+        return False
+    return _execute(
+        "INSERT OR IGNORE INTO Referrals (user_id, referrer_id, date) VALUES (?, ?, ?)",
+        (user_id, referrer_id, _now()),
+    ) == 1
+
+def get_referrer(user_id: int) -> int | None:
+    row = _fetchone("SELECT referrer_id FROM Referrals WHERE user_id = ?", (user_id,))
+    return row[0] if row else None
+
+def get_referral_count(user_id: int) -> int:
+    return _fetchone("SELECT COUNT(*) FROM Referrals WHERE referrer_id = ?", (user_id,))[0]
+
+def get_referral_earnings(user_id: int) -> int:
+    row = _fetchone("SELECT COALESCE(referral_balance, 0) FROM Users WHERE id = ?", (user_id,))
+    return row[0] if row else 0
+
+def add_referral_earnings(user_id: int, amount: int) -> None:
+    """Начисляет 4% рефереру (создаёт запись в Users, если её нет)."""
+    _execute(
+        "INSERT INTO Users (id, referral_balance) VALUES (?, ?) "
+        "ON CONFLICT(id) DO UPDATE SET referral_balance = COALESCE(referral_balance, 0) + excluded.referral_balance",
+        (user_id, amount),
+    )
+
+
 # ---------- Подписчики (для рассылки) ----------
 
 def add_subscriber(user_id, username):
@@ -370,6 +414,18 @@ def update_payment_status_by_id(payment_id):
     """True только для первого одобрения: повторное нажатие ничего не изменит."""
     return _execute("UPDATE Payments SET status = 'accepted' WHERE id = ? AND status = 'pending'", (payment_id,)) == 1
 
+def update_payment_status_processing(payment_id):
+    return _execute(
+        "UPDATE Payments SET status = 'processing' WHERE id = ? AND status = 'pending'",
+        (payment_id,),
+    ) == 1
+
+def set_payment_status(payment_id, status, from_status="processing"):
+    return _execute(
+        "UPDATE Payments SET status = ? WHERE id = ? AND status = ?",
+        (status, payment_id, from_status),
+    ) == 1
+
 def delete_payment(payment_id):
     return _execute("UPDATE Payments SET status = 'rejected' WHERE id = ? AND status = 'pending'", (payment_id,)) == 1
 
@@ -391,6 +447,18 @@ def update_withdraw_history(payment_id, user_id, username, xid, amount, code, me
 def update_withdraw_status_by_id(payment_id):
     return _execute("UPDATE Withdraws SET status = 'accepted' WHERE id = ? AND status = 'pending'", (payment_id,)) == 1
 
+def update_withdraw_status_processing(withdraw_id):
+    return _execute(
+        "UPDATE Withdraws SET status = 'processing' WHERE id = ? AND status = 'pending'",
+        (withdraw_id,),
+    ) == 1
+
+def set_withdraw_status(withdraw_id, status, from_status="processing"):
+    return _execute(
+        "UPDATE Withdraws SET status = ? WHERE id = ? AND status = ?",
+        (status, withdraw_id, from_status),
+    ) == 1
+
 def get_withdraw_by_id(withdraw_id):
     return _fetchone("SELECT * FROM Withdraws WHERE id = ?", (withdraw_id,))
 
@@ -405,83 +473,3 @@ def delete_withdraw(withdraw_id):
 
 
 init_db()
-
-
-# ---------- Розыгрыши (отключены) ----------
-
-# def create_contest(title, description):
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         cursor.execute("INSERT INTO Contest (title, description, winner, status) VALUES (?, ?, ?, ?)", (title, description, None, "active"))
-        
-        
-# def update_contest_info(title, description, contest_id):
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         if title and not description:
-#          cursor.execute("UPDATE Contest SET title = ? WHERE id = ?", (title, contest_id))
-#         if description and not title:
-#          cursor.execute("UPDATE Contest SET description = ? WHERE id = ?", (description, contest_id))
-#         else:
-#          cursor.execute("UPDATE Contest SET title = ?, description = ? WHERE id = ?", (title, description, contest_id))   
-
-# def update_contest_winner(contest_id, winner):
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         cursor.execute("UPDATE Contest SET winner = ?, status = ? WHERE id = ?", (winner, "finished", contest_id))
-#         cursor.execute(f"DROP TABLE Contest{contest_id}")
-
-# def get_all_contests():
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         cursor.execute("SELECT * FROM Contest")
-#         row = cursor.fetchall()
-#         return row
-
-# def get_active_contest():
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         cursor.execute("SELECT id, title, description, winner FROM Contest WHERE status = ?", ("active",))
-#         row = cursor.fetchone()
-#         return row
-
-# def insert_to_or_create_table_for_current_contest(contest_id, chat_id, username, full_name, user_answer):
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         cursor.execute(f"CREATE TABLE IF NOT EXISTS Contest{contest_id} (id INTEGER PRIMARY KEY, username TEXT, full_name TEXT, answer TEXT)")
-#         cursor.execute(f"INSERT OR IGNORE INTO Contest{contest_id} (id, username, full_name, answer) VALUES (?, ?, ?, ?)", (chat_id, username, full_name, user_answer))
-
-# def get_current_contest_all_participants(contest_id):
-#     with get_connection() as conn:
-#         try:
-#          cursor = conn.cursor()
-#          cursor.execute(f"SELECT id, username, full_name, answer FROM Contest{contest_id}")
-#          row = cursor.fetchall()
-#          if not row:
-#             return None
-#          else:
-#             return row
-#         except Exception:
-#             return None
-
-# def get_current_contest_participant(contest_id, chat_id):
-#     with get_connection() as conn:
-#         try: 
-#          cursor = conn.cursor()
-#          cursor.execute(f"SELECT id, username, full_name, answer FROM Contest{contest_id} WHERE id = ?", (chat_id,))
-#          row = cursor.fetchone()
-#          if not row:
-#             return None
-#          else:
-#             return row
-#         except Exception:
-#             return None
-
-# def delete_contest(contest_id):
-#     with get_connection() as conn:
-#         cursor = conn.cursor()
-#         cursor.execute("DELETE FROM Contest WHERE id = ?", (contest_id,))
-#         try:
-#          cursor.execute(f"DROP TABLE Contest{contest_id}")
-#         except Exception:
-#           return None

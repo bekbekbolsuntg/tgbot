@@ -2,39 +2,80 @@ import asyncio
 import logging
 import os
 import random
+from pathlib import Path
 
 from aiogram import html
 from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, FSInputFile, Message
 
-from bot.services import servcul
 import constants
 from bot.database import database
 from bot.handlers.main import BotState
 from bot.keyboards import buttons
+from bot.services import servcul
 
 # Один активный таймер на чат
 _timers: dict[int, asyncio.Task] = {}
 
 WAIT_TEXT = "<tg-emoji emoji-id='5312212278374861302'>🐬</tg-emoji> Ждём оплату... Осталось {}:{:02d}"
 
+IMG_DIR = Path(__file__).resolve().parents[1] / "images"
+
+ID_CAPTIONS = {
+    1: "<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID (номер счёта) <tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji>",
+    2: "<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID аккаунта <tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>",
+    3: "<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID (номер счёта) <tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>",
+}
+
+
+def _id_caption(service_id: int) -> str:
+    return ID_CAPTIONS.get(service_id, "Введите ID")
+
+
+def _id_photo(service_id: int):
+    """Ищет bot/images/id_{service_id}.{jpg,jpeg,png,webp}."""
+    for ext in ("jpg", "jpeg", "png", "webp"):
+        p = IMG_DIR / f"id_{service_id}.{ext}"
+        if p.exists():
+            return FSInputFile(p)
+    return None
+
+
+def format_player_name(raw: str | None) -> str:
+    """'Фамилия Отчество Имя' -> 'Фамилия Имя Отчество'."""
+    if not raw:
+        return ""
+    parts = raw.split()
+    if len(parts) == 3:
+        surname, patronymic, name = parts
+        return f"{surname} {name} {patronymic}"
+    return raw
+
+
+async def send_id_request(message: Message, state: FSMContext) -> None:
+    """Отправляет фото/текст с запросом ID для текущего сервиса."""
+    data = await state.get_data()
+    service_id = data.get("service_id", 1)
+    xid = database.get_user_xid(message.chat.id, service_id)
+    caption = _id_caption(service_id)
+    photo = _id_photo(service_id)
+    kb = buttons.main_id_kb(xid) if xid else buttons.main_cancel_kb()
+    if photo:
+        await message.answer_photo(photo, caption=caption, reply_markup=kb)
+    else:
+        await message.answer(caption, reply_markup=kb)
+
 
 async def replenish_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
-    props = next((p for p in database.get_props() if p[1] == callback.data), None)
+    props = next((p for p in database.get_qr_props() if p[1] == callback.data), None)
     if not props:
         return
     await state.set_state(BotState.replenish_id)
     await state.update_data(replenish=props[1], props_id=props[0])
     await callback.message.edit_reply_markup(reply_markup=None)
-
-    data = await state.get_data()
-    xid = database.get_user_xid(callback.message.chat.id, data["service_id"])
-    await callback.message.answer(
-        f"<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) {"<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji>" if data['service_id'] == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if data['service_id'] == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if data['service_id'] == 3 else ""}",
-        reply_markup=buttons.main_id_kb(xid) if xid else buttons.main_cancel_kb(),
-    )
+    await send_id_request(callback.message, state)
 
 
 def money(value: int) -> str:
@@ -66,7 +107,7 @@ async def replenish_id_handler(message: Message, state: FSMContext) -> None:
     await state.update_data(user_xbet_id=text)
     await state.set_state(BotState.replenish_sum)
     limits = database.get_limits()
-    name = html.quote(player.get("Name") or player.get("name") or "")
+    name = html.quote(format_player_name(player.get("Name") or player.get("name")))
     await message.answer(
         f"<tg-emoji emoji-id='5309762875705823313'>✅</tg-emoji> Игрок: {name}\n\n"
         "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Введите сумму пополнения СОМ\n"
@@ -255,12 +296,7 @@ async def withdraw_props_handler(message: Message, state: FSMContext) -> None:
     # Храним file_id: Telegram уже хранит фото, скачивать его на диск не нужно
     await state.update_data(qr_file_id=message.photo[-1].file_id)
     await state.set_state(BotState.withdraw_id)
-    data = await state.get_data()
-    service_xid = database.get_user_xid(message.chat.id, data["service_id"])
-    await message.answer(
-         f"<tg-emoji emoji-id='5877465816030515018'>🔗</tg-emoji> Введите ID(Номер счёта) {"<tg-emoji emoji-id='5296459734197503138'>✅</tg-emoji>" if data['service_id'] == 1 else "<tg-emoji emoji-id='5296381187835594597'>✅</tg-emoji>" if data['service_id'] == 2 else "<tg-emoji emoji-id='5257969358277222885'>🗝</tg-emoji>" if data['service_id'] == 3 else ""}",
-        reply_markup=buttons.main_id_kb(service_xid) if service_xid else buttons.main_cancel_kb(),
-    )
+    await send_id_request(message, state)
 
 
 async def withdraw_id_handler(message: Message, state: FSMContext) -> None:
@@ -284,35 +320,13 @@ async def withdraw_id_handler(message: Message, state: FSMContext) -> None:
     await state.update_data(user_xbet_id=text)
     await state.set_state(BotState.withdraw_sum)
     low = database.get_limits()["min_withdraw"]
-    name = html.quote(player.get("Name") or player.get("name") or "")
+    name = html.quote(format_player_name(player.get("Name") or player.get("name")))
     await message.answer(
         f"<tg-emoji emoji-id='5309762875705823313'>✅</tg-emoji> Игрок: {name}\n\n"
         "<tg-emoji emoji-id='5309795500277403547'>💰</tg-emoji> Укажите сумму вывода СОМ.\n"
         f"<tg-emoji emoji-id='5219943216781995020'>⚡</tg-emoji> Минимальная: {money(low)}",
         reply_markup=buttons.main_cancel_kb(),
     )
-
-
-# MELBET_INSTRUCTION = (
-#     "Заходим<tg-emoji emoji-id='5379739107117249396'>🫡</tg-emoji>👇🏻\n"
-#     "<tg-emoji emoji-id='5309974037772928528'>⚙️</tg-emoji> 1. Настройки!\n"
-#     "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 2. Вывести со счета!\n"
-#     "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 3. Наличными \n"
-#     "<tg-emoji emoji-id='5454074580010295588'>🔄</tg-emoji> 4. Сумму для Вывода!\n"
-#     "(Выбираем адрес, Mobcash)\n"
-#     "<tg-emoji emoji-id='5465542769755826716'>✅</tg-emoji> 5. Подтвердить\n"
-#     "<tg-emoji emoji-id='5454419255430767770'>📎</tg-emoji> 6. Получить Код!\n"
-#     "<tg-emoji emoji-id='5258079378159453410'>✈️</tg-emoji> 7. Отправить его нам"
-# )
-
-
-# def withdraw_instruction(service_id: int, name: str) -> str:
-#     service = database.get_service(service_id)
-#     if service and service[2]:
-#         return service[2]
-#     if service_id == 1:
-#         return MELBET_INSTRUCTION
-#     return f"Получите код вывода в {html.quote(name)} и отправьте его нам."
 
 
 async def withdraw_sum_handler(message: Message, state: FSMContext) -> None:
@@ -325,11 +339,10 @@ async def withdraw_sum_handler(message: Message, state: FSMContext) -> None:
     path = os.path.join("bot/images", "withdraw.png")
     if data["service_id"] == 2:
         path = os.path.join("bot/images", "withdraw1x.png")
-    withdraw_photo = FSInputFile(path)  
+    withdraw_photo = FSInputFile(path)
 
     await state.update_data(user_sum=int(text))
     await state.set_state(BotState.withdraw_code)
-    # await message.answer(withdraw_instruction(data["service_id"], data["service"]))
     await message.answer_photo(photo=withdraw_photo, caption=f"Введите код от {html.quote(data['service'])}\n\nАдрес: Манас > Jumpay:", reply_markup=buttons.main_cancel_kb())
 
 
@@ -371,23 +384,3 @@ async def withdraw_code_handler(message: Message, state: FSMContext) -> None:
         return
 
     await message.answer(accepted_text(payment_id))
-
-
-# ---------- Розыгрыши (отключены) ----------
-
-# async def pariticipate_contest_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
-#     if callback.data == "participate":
-#      await state.set_state(BotState.contest_participate)
-#      await callback.message.edit_reply_markup(None)
-#      await callback.message.answer("Ваш ответ:\n(Учитывайте что у вас только один шанс. Ответ изменить нельзя❗)", reply_markup=buttons.main_cancel_kb())
-
-# async def participate_contest_get_user_answer_handler(message: Message, state: FSMContext) -> None:
-#      contest = database.get_active_contest()
-#      chat_id = message.chat.id
-#      contest_id = contest[0]
-#      user_answer = message.text
-#      username = f"@{message.from_user.username}"
-#      full_name = message.from_user.full_name
-#      database.insert_to_or_create_table_for_current_contest(contest_id, chat_id, username, full_name, user_answer)
-#      await message.answer("Ответ принят. В случае выигрыша бот оповестит вас. Удачи 💲", reply_markup=buttons.main_kb(message.from_user.username))
-#      await state.clear()

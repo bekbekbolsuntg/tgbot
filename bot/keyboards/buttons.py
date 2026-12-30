@@ -3,30 +3,33 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from constants import channel_link, owner, is_owner, is_staff
 
 
-
 def main_kb(user_id):
     kb_list = [
-        [KeyboardButton(text="Пополнение", icon_custom_emoji_id="5361841922560266597", style="success"), KeyboardButton(text="Вывод",icon_custom_emoji_id="5310191758255099001", style="danger")],
-        [(KeyboardButton(text="👤 Личный кабинет", style="primary"))]
-        
+        [KeyboardButton(text="Пополнение", icon_custom_emoji_id="5361841922560266597", style="success"),
+         KeyboardButton(text="Вывод", icon_custom_emoji_id="5310191758255099001", style="success")],
+        [KeyboardButton(text="👤 Личный кабинет", style="success")],
+        [KeyboardButton(text="🎁 Рефералы", style="success")],
     ]
     if is_staff(user_id):
         kb_list.append([KeyboardButton(text="⚙️ Настройки")])
-    keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True, input_field_placeholder="Что вы хотите сделать:")
+    keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True,
+                                   input_field_placeholder="Что вы хотите сделать:")
     return keyboard
+
 
 def main_cancel_kb():
     keyboard = ReplyKeyboardMarkup(keyboard=[[KeyboardButton(text="Отменить")]], resize_keyboard=True, one_time_keyboard=True)
     return keyboard
+
 
 def main_id_kb(xid):
     kb_list = [
         [KeyboardButton(text=str(xid))],
         [KeyboardButton(text="Отменить")]
     ]
-    
     keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True)
     return keyboard
+
 
 def main_sums_kb():
     kb_list = [
@@ -34,49 +37,16 @@ def main_sums_kb():
         [KeyboardButton(text=str(5000)), KeyboardButton(text=str(10000)), KeyboardButton(text=str(50000))],
         [KeyboardButton(text="Отменить")]
     ]
-    
     keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True)
     return keyboard
 
-# def main_contest_kb(user_id, isContest, isParticipants):
-#     kb_list = [
-#         [KeyboardButton(text="Отменить")]
-#     ]
-#     if user_id == owner and not isContest:
-#      kb_list.insert(0, [KeyboardButton(text="Объявить розыгрыш")])
-    
-#     if isContest and user_id == owner:
-#         kb_list.insert(0, [KeyboardButton(text="Опубликовать на канал")])
-#         kb_list.insert(1, [KeyboardButton(text="Удалить розыгрыш")])
-    
-#     if isContest and user_id == owner and isParticipants:
-#         kb_list.insert(1, [KeyboardButton(text="Объявить победителя")])
-#         # kb_list.insert(2, [KeyboardButton(text="Объявить победителя (Честно)")])  
-    
-#     keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True)
-#     return keyboard
-
-# def join_contest_url_kb():
-#     builder = InlineKeyboardBuilder()
-#     builder.row(
-#         InlineKeyboardButton(text="Участвовать", url="https://t.me/"),
-#     )
-#     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
-#     return keyboard
-
-# def join_contest_kb():
-#     builder = InlineKeyboardBuilder()
-#     builder.row(
-#         InlineKeyboardButton(text="Участвовать", callback_data="participate"),
-#     )
-#     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
-#     return keyboard
 
 def _reply_kb(rows, placeholder=None):
     return ReplyKeyboardMarkup(
         keyboard=[[KeyboardButton(text=text) for text in row] for row in rows],
         resize_keyboard=True, one_time_keyboard=True, input_field_placeholder=placeholder,
     )
+
 
 def main_admin_kb(user_id):
     rows = []
@@ -97,34 +67,55 @@ def main_admin_kb(user_id):
     ]
     return _reply_kb(rows, "Что вы хотите сделать?")
 
+
 def limits_kb():
     return _reply_kb([["Мин. пополнение", "Макс. пополнение"], ["Мин. вывод"], ["Отменить"]])
+
 
 def admins_kb():
     return _reply_kb([["Назначить админа", "Снять админа"], ["Отменить"]])
 
+
 def qr_done_kb():
     return _reply_kb([["✅ Готово"], ["Отменить"]])
+
 
 def qr_edit_kb():
     return _reply_kb([["Заменить фото", "Изменить кнопки"], ["Удалить"], ["Отменить"]])
 
+
 def services_kb(services):
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text=name, icon_custom_emoji_id=f"{5379739107117249396 if service_id == 1 else 5296381187835594597 if service_id == 2 else 5257969358277222885}", callback_data=f"service:{service_id}")]
-        for service_id, name, _ in services
-    ])
+    """Inline-кнопки сервисов в 2 колонки + «Отмена»."""
+    builder = InlineKeyboardBuilder()
+    for service_id, name, _ in services:
+        emoji_id = (
+            "5379739107117249396" if service_id == 1
+            else "5296381187835594597" if service_id == 2
+            else "5257969358277222885"
+        )
+        builder.button(
+            text=name,
+            icon_custom_emoji_id=emoji_id,
+            callback_data=f"service:{service_id}",
+        )
+    builder.adjust(2)
+    builder.row(InlineKeyboardButton(text="Отмена", callback_data="cancel_service"))
+    return builder.as_markup()
+
 
 def services_admin_kb():
     return _reply_kb([["Добавить сервис", "Удалить сервис"], ["Инструкция вывода"], ["Отменить"]])
 
+
 def services_choice_kb(services):
     return _reply_kb([[name] for _, name, _ in services] + [["Отменить"]])
+
 
 def pay_links_kb(links):
     if not links:
         return None
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=title, url=url)] for title, url in links])
+
 
 def access_kb():
     kb_list = [
@@ -132,8 +123,10 @@ def access_kb():
         [KeyboardButton(text="Убрать доступ")],
         [KeyboardButton(text="Отменить")]
     ]
-    keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True, input_field_placeholder="Что вы хотите сделать?")
+    keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True,
+                                   input_field_placeholder="Что вы хотите сделать?")
     return keyboard
+
 
 def main_admin_props_kb(data):
     kb_list = []
@@ -145,6 +138,7 @@ def main_admin_props_kb(data):
     keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True)
     return keyboard
 
+
 def main_admin_props_edit_kb():
     kb_list = [
         [KeyboardButton(text="Удалить")],
@@ -152,37 +146,21 @@ def main_admin_props_edit_kb():
     ]
     keyboard = ReplyKeyboardMarkup(keyboard=kb_list, resize_keyboard=True, one_time_keyboard=True)
     return keyboard
-    
-
 
 
 def main_inline_replenish_kb(data):
     builder = InlineKeyboardBuilder()
     for col in data:
         builder.row(InlineKeyboardButton(text=col[1], callback_data=col[1]))
-    # builder.row(
-    #     InlineKeyboardButton(text="По номеру телефона", callback_data="replenish1")  
-    # )
-   # builder.row(
-   #     InlineKeyboardButton(text="С помощью QR", callback_data="replenish2")  
-   # )
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
+
 
 def main_inline_withdraw_kb():
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(text="QR (Любой банк)", callback_data="withdraw1"),
-    #    InlineKeyboardButton(text="О! Деньги", callback_data="withdraw2")
     )
-    #builder.row(
-    #    InlineKeyboardButton(text="По номеру карты", callback_data="withdraw3"),
-    #    InlineKeyboardButton(text="Optima Bank", callback_data="withdraw4")
-    #)
-    #builder.row(
-    #    InlineKeyboardButton(text="Kompanion Bank", callback_data="withdraw5"),
-    #    InlineKeyboardButton(text="BakAi Bank", callback_data="withdraw6")
-    #)
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
 
@@ -195,6 +173,7 @@ def main_inline_admin_replenish_kb():
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
+
 
 def main_inline_admin_withdraw_kb():
     builder = InlineKeyboardBuilder()
@@ -215,6 +194,7 @@ def subscribe_kb():
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
 
+
 def payment_kb(url):
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -223,6 +203,7 @@ def payment_kb(url):
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
 
+
 def block_kb():
     builder = InlineKeyboardBuilder()
     builder.row(
@@ -230,6 +211,7 @@ def block_kb():
     )
     keyboard = InlineKeyboardMarkup(inline_keyboard=builder.export())
     return keyboard
+
 
 def unblock_kb():
     builder = InlineKeyboardBuilder()

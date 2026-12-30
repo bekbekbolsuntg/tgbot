@@ -1,14 +1,8 @@
 """Клиент Servcul CashdeskBotAPI.
 
-Документация: partners.servcul.com/CashdeskBotAPI
-Креды берутся из .env:
-    SERVCUL_HASH
-    SERVCUL_CASHIERPASS
-    SERVCUL_LOGIN
-    SERVCUL_CASHDESKID
-
-Особенности API (проверено эмпирически):
-- find_user: подпись со строчными userid/cashdeskid в обеих частях
+Креды из .env: SERVCUL_HASH, SERVCUL_CASHIERPASS, SERVCUL_LOGIN, SERVCUL_CASHDESKID.
+Проверено эмпирически:
+- find_user: строчные userid/cashdeskid в обеих частях подписи
 - ответы приходят в PascalCase (UserId, CurrencyId, Name, Summa, Success...)
 - UserId=0 означает "игрок не найден"
 """
@@ -23,17 +17,16 @@ import aiohttp
 
 BASE_URL = "https://partners.servcul.com/CashdeskBotAPI"
 TIMEOUT = aiohttp.ClientTimeout(total=15)
-RETRIES = 2  # повторы только на сетевые ошибки / 5xx
+RETRIES = 2
 
 log = logging.getLogger(__name__)
 
 
 class ServculError(Exception):
-    """Ошибка обращения к API (сеть, 4xx, success=false)."""
+    """Ошибка обращения к API (сеть, 4xx)."""
 
 
 def _cfg() -> dict:
-    """Читаем .env каждый раз — удобно для тестов и горячей замены."""
     data = {
         "hash": os.getenv("SERVCUL_HASH", ""),
         "cashierpass": os.getenv("SERVCUL_CASHIERPASS", ""),
@@ -57,12 +50,10 @@ def _md5(s: str) -> str:
 
 
 def _confirm(user_or_cashdesk_id) -> str:
-    """MD5(id:hash) — общий confirm для всех методов."""
     return _md5(f"{user_or_cashdesk_id}:{_cfg()['hash']}")
 
 
 def _field(d: dict, *names):
-    """Достаёт поле из ответа, игнорируя регистр (Summa/summa/SUMMA)."""
     for n in names:
         if n in d:
             return d[n]
@@ -73,7 +64,7 @@ def _field(d: dict, *names):
     return None
 
 
-# ---------- Подписи (sign) ----------
+# ---------- Подписи ----------
 
 def _sign_balance(dt: str) -> str:
     c = _cfg()
@@ -83,7 +74,6 @@ def _sign_balance(dt: str) -> str:
 
 
 def _sign_find_user(user_id) -> str:
-    # Проверено: строчные userid/cashdeskid в обеих частях
     c = _cfg()
     a = _sha256(f"hash={c['hash']}&userid={user_id}&cashdeskid={c['cashdeskid']}")
     b = _md5(f"userid={user_id}&cashierpass={c['cashierpass']}&hash={c['hash']}")
@@ -133,7 +123,6 @@ async def _request(session: aiohttp.ClientSession, method: str, url: str,
 
 
 def _now_dt() -> str:
-    """Формат dt: yyyy.MM.dd HH:mm:ss в UTC+0."""
     return datetime.now(timezone.utc).strftime("%Y.%m.%d %H:%M:%S")
 
 
@@ -184,15 +173,10 @@ async def payout(session: aiohttp.ClientSession, user_id: int, code: str,
                           headers={"sign": _sign_payout(user_id, code, lng)}, json_body=body)
 
 
-# ---------- Удобные обёртки для бота ----------
+# ---------- Обёртки для бота ----------
 
 async def find_user_request(user_id: int) -> tuple[bool, dict | None, str, bool]:
-    """Возвращает (найден, данные, текст_ошибки, это_ошибка_запроса).
-
-    (True, dict, "", False)              — игрок найден
-    (False, None, "Неверный ID", False)  — запрос прошёл, но игрока нет
-    (False, None, "Ошибка запроса", True) — сеть/401/403/5xx/битый ответ
-    """
+    """(найден, данные, текст_ошибки, это_ошибка_запроса)."""
     try:
         async with aiohttp.ClientSession() as s:
             r = await find_user(s, user_id)
@@ -200,8 +184,6 @@ async def find_user_request(user_id: int) -> tuple[bool, dict | None, str, bool]
         log.warning("find_user(%s): %s", user_id, e)
         return False, None, "Ошибка запроса", True
 
-    # API отвечает PascalCase: {"UserId":..,"CurrencyId":..,"Name":".."}
-    # UserId=0 (или отсутствует) — игрок не найден
     found_id = _field(r, "UserId", "userId")
     if found_id and int(found_id) > 0:
         return True, r, "", False
@@ -209,7 +191,6 @@ async def find_user_request(user_id: int) -> tuple[bool, dict | None, str, bool]
 
 
 async def deposit_request(user_id: int, summa) -> tuple[bool, str]:
-    """True + текст при успехе, False + причина при ошибке."""
     try:
         async with aiohttp.ClientSession() as s:
             r = await deposit(s, user_id, summa)

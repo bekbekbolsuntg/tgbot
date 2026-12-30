@@ -10,7 +10,7 @@ channel_link = "https://t.me/jumpayx"
 # int, чтобы сравнение с message.chat.id работало
 replenish_chat_id = -5150143310
 withdraw_chat_id = -5150143310
-
+second_chat_id = -5488108920
 
 owner = 7492302415
 owner2 = 8719622646

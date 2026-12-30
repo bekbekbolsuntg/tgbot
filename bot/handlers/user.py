@@ -67,6 +67,22 @@ async def send_id_request(message: Message, state: FSMContext) -> None:
         await message.answer(caption, reply_markup=kb)
 
 
+async def send_id_error(message: Message, state: FSMContext, err: str, api_error: bool) -> None:
+    """Ошибка ввода ID — тоже с фото сервиса (если есть), caption с текстом."""
+    data = await state.get_data()
+    service_id = data.get("service_id", 1)
+    photo = _id_photo(service_id)
+    kb = buttons.main_cancel_kb()
+    caption = (
+        f"<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> {html.quote(err)}.\n"
+        + ("Попробуйте позже." if api_error else "Проверьте ID и введите снова.")
+    )
+    if photo:
+        await message.answer_photo(photo, caption=caption, reply_markup=kb)
+    else:
+        await message.answer(caption, reply_markup=kb)
+
+
 async def replenish_query_handler(callback: CallbackQuery, state: FSMContext) -> None:
     await callback.answer()
     props = next((p for p in database.get_qr_props() if p[1] == callback.data), None)
@@ -97,11 +113,7 @@ async def replenish_id_handler(message: Message, state: FSMContext) -> None:
 
     ok, player, err, api_error = await servcul.find_user_request(int(text))
     if not ok:
-        await message.answer(
-            f"<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> {html.quote(err)}.\n"
-            + ("Попробуйте позже." if api_error else "Проверьте ID и введите снова."),
-            reply_markup=buttons.main_cancel_kb(),
-        )
+        await send_id_error(message, state, err, api_error)
         return
 
     await state.update_data(user_xbet_id=text)
@@ -160,7 +172,6 @@ async def send_requisites(message: Message, props, amount: str) -> Message:
     try:
         return await message.answer_photo(photo, caption=caption, reply_markup=buttons.pay_links_kb(links))
     except TelegramBadRequest:
-        # Неверная ссылка не должна мешать оплате: отправляем QR без кнопок
         logging.exception("Кнопки реквизита %s не приняты Telegram", props_id)
         return await message.answer_photo(photo, caption=caption)
 
@@ -175,7 +186,6 @@ async def timer(message: Message, state: FSMContext, requisites: Message, durati
 
     while (remaining := round(deadline - loop.time())) > 0:
         await asyncio.sleep(1)
-        # Пользователь отправил чек, отменил операцию или начал новую
         if _timers.get(chat_id) is not me or await state.get_state() != BotState.replenish_check.state:
             for sent in (timer_message, requisites):
                 try:
@@ -183,7 +193,6 @@ async def timer(message: Message, state: FSMContext, requisites: Message, durati
                 except TelegramAPIError:
                     pass
             break
-        # Редактируем раз в 5 секунд, чтобы не упираться в лимиты Telegram
         if remaining != shown and (remaining % 5 == 0 or remaining <= 10):
             try:
                 await timer_message.edit_text(WAIT_TEXT.format(*divmod(remaining, 60)))
@@ -222,9 +231,16 @@ def accepted_text(payment_id: int) -> str:
     )
 
 
+def _replenish_text(message: Message, service: str, xid: str, method: str, amount) -> str:
+    return (
+        f"Сервис: {html.bold(html.quote(service))}\nПользователь: {user_label(message)}\n"
+        f"{html.quote(service)} ID: {html.code(xid)}\n"
+        f"Метод: {html.quote(method)}\nСумма: {amount}"
+    )
+
+
 async def replenish_check_handler(message: Message, state: FSMContext):
     data = await state.get_data()
-    # Меняем состояние сразу, чтобы второй чек не создал вторую заявку
     await state.set_state(BotState.waiting_response)
     xid, method, amount = data.get("user_xbet_id"), data.get("replenish"), data.get("amount")
     service = data.get("service", "MELBET")
@@ -235,24 +251,30 @@ async def replenish_check_handler(message: Message, state: FSMContext):
     database.update_payment_history(payment_id, chat_id, message.from_user.username, xid, amount, method, service)
     database.update_user_current_payment(chat_id, payment_id)
 
+    text = _replenish_text(message, service, xid, method, amount)
+
     try:
         await message.bot.forward_message(constants.replenish_chat_id, chat_id, message.message_id)
-        await message.bot.send_message(
-            constants.replenish_chat_id,
-            f"Сервис: {html.bold(html.quote(service))}\nПользователь: {user_label(message)}\n"
-            f"{html.quote(service)} ID: {html.code(xid)}\n"
-            f"Метод: {html.quote(method)}\nСумма: {amount}",
-        )
+        await message.bot.send_message(constants.replenish_chat_id, text)
         await message.bot.send_message(constants.replenish_chat_id, str(payment_id),
                                        reply_markup=buttons.main_inline_admin_replenish_kb())
     except TelegramAPIError:
-        # Заявка не дошла до админов - не оставляем пользователя заблокированным
         logging.exception("Заявка на пополнение %s не отправлена", payment_id)
         database.delete_payment(payment_id)
         await state.clear()
         await message.answer("Не удалось отправить заявку. Попробуйте ещё раз.",
                              reply_markup=buttons.main_kb(message.from_user.id))
         return
+
+    # дубль во вторую группу — не критичен
+    if getattr(constants, "second_chat_id", None):
+        try:
+            await message.bot.forward_message(constants.second_chat_id, chat_id, message.message_id)
+            await message.bot.send_message(constants.second_chat_id, text)
+            await message.bot.send_message(constants.second_chat_id, str(payment_id),
+                                           reply_markup=buttons.main_inline_admin_replenish_kb())
+        except TelegramAPIError:
+            logging.warning("Не удалось продублировать заявку %s во вторую группу", payment_id)
 
     await message.answer(accepted_text(payment_id))
 
@@ -293,7 +315,6 @@ async def withdraw_props_handler(message: Message, state: FSMContext) -> None:
         )
         return
 
-    # Храним file_id: Telegram уже хранит фото, скачивать его на диск не нужно
     await state.update_data(qr_file_id=message.photo[-1].file_id)
     await state.set_state(BotState.withdraw_id)
     await send_id_request(message, state)
@@ -310,11 +331,7 @@ async def withdraw_id_handler(message: Message, state: FSMContext) -> None:
 
     ok, player, err, api_error = await servcul.find_user_request(int(text))
     if not ok:
-        await message.answer(
-            f"<tg-emoji emoji-id='5422858869372104873'>🙅‍♂️</tg-emoji> {html.quote(err)}.\n"
-            + ("Попробуйте позже." if api_error else "Проверьте ID и введите снова."),
-            reply_markup=buttons.main_cancel_kb(),
-        )
+        await send_id_error(message, state, err, api_error)
         return
 
     await state.update_data(user_xbet_id=text)
@@ -363,15 +380,17 @@ async def withdraw_code_handler(message: Message, state: FSMContext) -> None:
     database.update_withdraw_history(payment_id, chat_id, message.from_user.username, xid, amount, code, method, props, service)
     database.update_user_current_payment(chat_id, payment_id)
 
+    caption = (
+        f"{html.bold('ЗАПРОС НА ВЫВОД')}\n\nСервис: {html.bold(html.quote(service))}\nПользователь: {user_label(message)}\n"
+        f"Метод: {method}\nРеквизит: {html.code(props)}\n{html.quote(service)} ID: {html.code(xid)}\n"
+        f"Код: {html.code(html.quote(code))}\nСумма: {amount}"
+    )
+
     try:
         await message.bot.send_photo(
             chat_id=constants.withdraw_chat_id,
             photo=data.get("qr_file_id"),
-            caption=(
-                f"{html.bold('ЗАПРОС НА ВЫВОД')}\n\nСервис: {html.bold(html.quote(service))}\nПользователь: {user_label(message)}\n"
-                f"Метод: {method}\nРеквизит: {html.code(props)}\n{html.quote(service)} ID: {html.code(xid)}\n"
-                f"Код: {html.code(html.quote(code))}\nСумма: {amount}"
-            ),
+            caption=caption,
         )
         await message.bot.send_message(constants.withdraw_chat_id, str(payment_id),
                                        reply_markup=buttons.main_inline_admin_withdraw_kb())
@@ -382,5 +401,18 @@ async def withdraw_code_handler(message: Message, state: FSMContext) -> None:
         await message.answer("Не удалось отправить заявку. Попробуйте ещё раз.",
                              reply_markup=buttons.main_kb(message.from_user.id))
         return
+
+    # дубль во вторую группу — не критичен
+    if getattr(constants, "second_chat_id", None):
+        try:
+            await message.bot.send_photo(
+                chat_id=constants.second_chat_id,
+                photo=data.get("qr_file_id"),
+                caption=caption,
+            )
+            await message.bot.send_message(constants.second_chat_id, str(payment_id),
+                                           reply_markup=buttons.main_inline_admin_withdraw_kb())
+        except TelegramAPIError:
+            logging.warning("Не удалось продублировать вывод %s во вторую группу", payment_id)
 
     await message.answer(accepted_text(payment_id))

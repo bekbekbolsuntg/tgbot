@@ -30,7 +30,11 @@ def is_staff(event) -> bool:
     return constants.is_staff(event.from_user.id)
 
 
-is_staff_chat = F.message.chat.id.in_({constants.replenish_chat_id, constants.withdraw_chat_id})
+is_staff_chat = F.message.chat.id.in_({
+    constants.replenish_chat_id,
+    constants.withdraw_chat_id,
+    constants.second_chat_id,
+})
 
 
 def register_handlers() -> None:

@@ -189,7 +189,7 @@ async def referral_handler(message: Message, state: FSMContext):
     await message.answer(
         f"<tg-emoji emoji-id='5846008814129649022'>👥</tg-emoji> <b>Реферальная программа</b>\n\n"
         f"Приглашайте друзей и получайте <b>4%</b> с каждого их пополнения.\n\n"
-        f"<tg-emoji emoji-id='5242381444491260849'>🟢</tg-emoji> Ваша ссылка:\n<code>{html.quote(link)}</code><tg-emoji emoji-id='5301096984617166561'>☝️</tg-emoji>НАЖМИТЕ ЧТОБЫ СКОПИРОВАТЬ\n\n"
+        f"<tg-emoji emoji-id='5242381444491260849'>🟢</tg-emoji> Ваша ссылка:\n<code>{html.quote(link)}</code>\n<tg-emoji emoji-id='5301096984617166561'>☝️</tg-emoji>НАЖМИТЕ ЧТОБЫ СКОПИРОВАТЬ\n\n"
         f"<tg-emoji emoji-id='5453965363286925977'>📞</tg-emoji> Приглашено: {count}\n"
         f"<tg-emoji emoji-id='5294318959288408627'>🗣</tg-emoji> Заработано: {earned} СОМ",
         reply_markup=buttons.main_kb(message.from_user.id),
@@ -208,6 +208,7 @@ async def replenish_handler(message: Message, state: FSMContext):
 async def withdraw_handler(message: Message, state: FSMContext):
     if not await is_available(message, state, message.from_user):
         return
+    await message.answer("<tg-emoji emoji-id='5309771942381785364'>🏪</tg-emoji>")
     await choose_service(message, state, BotState.withdraw_service, ask_withdraw_method)
 
 
